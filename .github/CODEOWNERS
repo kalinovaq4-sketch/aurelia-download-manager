@@ -1,0 +1,68 @@
+# CODEOWNERS
+# These users/teams will be requested for review when someone opens a PR touching these files.
+# See https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Global owners
+* @aditsoft-maintainer @aditsoft-team
+
+# Core download engine
+/download_manager/download_manager.py @aditsoft-maintainer
+/download_manager/download_worker.py @aditsoft-maintainer
+/download_manager/range_support.py @aditsoft-maintainer
+/download_manager/resume.py @aditsoft-maintainer
+/download_manager/progress.py @aditsoft-maintainer
+
+# URL handling & validation
+/download_manager/url_validation.py @aditsoft-maintainer
+/download_manager/filename.py @aditsoft-maintainer
+
+# Models & queue management
+/download_manager/models.py @aditsoft-maintainer
+
+# Media extraction (yt-dlp, FFmpeg)
+/download_manager/watermark_remover.py @aditsoft-maintainer
+
+# Browser integration
+/download_manager/browser_bridge.py @aditsoft-maintainer
+/download_manager/browser_service.py @aditsoft-maintainer
+/download_manager/browser_setup.py @aditsoft-maintainer
+
+# Auto-start functionality
+/download_manager/auto_start.py @aditsoft-maintainer
+
+# Configuration
+/download_manager/config.py @aditsoft-maintainer
+
+# UI components
+/download_manager/ui/ @aditsoft-maintainer
+
+# Entry points
+/download_manager/app.py @aditsoft-maintainer
+/download_manager/__main__.py @aditsoft-maintainer
+
+# Installer
+/installer/ @aditsoft-maintainer
+
+# Browser extension
+/browser_extension/ @aditsoft-maintainer
+
+# Documentation
+/docs/ @aditsoft-team
+README.md @aditsoft-team
+CHANGELOG.md @aditsoft-team
+CONTRIBUTING.md @aditsoft-team
+
+# CI/CD
+/.github/workflows/ @aditsoft-maintainer
+/.github/dependabot.yml @aditsoft-maintainer
+/.github/CODEOWNERS @aditsoft-maintainer
+
+# Release configuration
+/release-changelog-builder-config.json @aditsoft-maintainer
+
+# Packaging
+/pyproject.toml @aditsoft-maintainer
+/setup.cfg @aditsoft-maintainer
+
+# Tests
+/tests/ @aditsoft-team

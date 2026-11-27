@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aurelia</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="panel">
+    <header class="head">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2"
+               stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/>
+          </svg>
+        </span>
+        <span class="brand-name">Aurelia Download Capture</span>
+      </div>
+      <span class="pill" id="status">
+        <span class="dot" id="dot" data-state="idle"></span>
+        <span id="status-text">Checking</span>
+      </span>
+    </header>
+
+    <p id="state" class="state">Checking status...</p>
+
+    <div class="detected" id="detected" hidden>
+      <span class="detected-count" id="detected-count">0</span>
+      <span class="detected-label">media players on this page</span>
+    </div>
+
+    <section class="streams" id="streams" hidden aria-live="polite">
+      <h2>Detected media streams</h2>
+      <div class="stream-list" id="stream-list"></div>
+    </section>
+
+    <section class="card">
+      <div class="toggle-row">
+        <div class="toggle-text">
+          <span class="toggle-title">Auto-Capture Downloads</span>
+          <span class="toggle-sub">Send new media to Aurelia automatically</span>
+        </div>
+        <button id="toggle" class="switch" type="button" aria-pressed="false">Enable</button>
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-text">
+          <span class="toggle-title">Floating Video Grabber</span>
+          <span class="toggle-sub">Show the download pill over web players</span>
+        </div>
+        <button id="toggle-grabber" class="switch" type="button" aria-pressed="true">On</button>
+      </div>
+    </section>
+
+    <div class="actions">
+      <button id="grab-page" class="secondary" type="button">Grab links from this page</button>
+      <button id="launch-app" class="primary" type="button">Open Desktop App</button>
+    </div>
+
+    <p id="result" class="result" aria-live="polite"></p>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

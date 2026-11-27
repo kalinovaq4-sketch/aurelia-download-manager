@@ -1,0 +1,207 @@
+# Byte-compiled / optimized caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# C extensions
+*.c
+*.cpython-*.c
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# PyInstaller
+*.manifest
+*.spec
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+coverage/
+.coverage.*
+cache/pytest
+
+# Translations
+*.mo/
+*.pot
+
+# Django / Flask / FastAPI
+*.log
+.local/
+server.log
+
+# Scrapy
+.scrapy
+
+# Sphinx documentation
+docs/_build/
+
+# PyBuilder
+.pybuilder/
+testresults
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# IPython
+profile_default/
+ipython_config.py
+
+# pyenv / poetry / pipenv
+.python-version
+Pipfile.lock
+poetry.lock
+# NOTE: gitignore has no inline comments -- keep this line bare.
+.env
+.env.*
+
+# PEP 582
+__pypackages__/
+
+# Celery / SageMath
+celerybeat-schedule
+celerybeat.pid
+*.sage.py
+
+# Flask stuff
+instance/
+.webassets-cache
+
+# Cryptographic material -- NEVER commit these
+*.pem
+*.key
+*.pfx
+*.p12
+*.keystore
+*.jks
+*.crx
+browser_extension.crx
+browser_extension.pem
+
+# Local run/test scratch directories
+tmp_download/
+C_/
+.tmp/
+uv_cache/
+.deps/
+docs/_build/
+*.resume.json
+
+# Pyre / mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pytest / ruff / coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+
+# IDE / Editor
+.vs/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+.idea/
+*.swp
+*.swo
+*.nef
+*~
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Windows
+*.lnk
+
+# TypeScript
+node_modules/
+
+# Installer artifacts
+installer/payload/
+installer/dist/
+installer/*.generated.iss
+installer/*.backup
+installer/wizard.bmp
+installer/wizard_small.bmp
+
+# Project-specific ignores
+SPEC/
+tmp/
+*.sqlite3
+*.sqlite3-journal
+downloads.sqlite3
+build_log.txt
+test_results.txt
+release-changelog-builder-config.json
+run_app.py
+bad.py
+playground-1.mongodb.js
+uv.lock
+requirements.txt
+assets/
+ABOUT.md
+SETUP_GUIDE.md
+SETUP_COMPLETE.md
+FINAL_SETUP.ps1
+DESIGN_IMPROVEMENTS.md
+playground-1.mongodb.js
+.kilo/
+release-changelog-builder-config.json
+aurelia_screenshot.png
+aurelia_ui_preview.png
+download_manager/assets/fonts/
+download_manager/main.py
+download_manager/telegram_extractor.py
+download_manager/telegram_watcher.py
+download_manager/universal_converter.py
+download_manager/ui/animations.py
+download_manager/ui/browser_widget.py
+download_manager/ui/download_dialog.py
+download_manager/ui/page_grabber_dialog.py
+download_manager/ui/responsive.py
+download_manager/ui/settings_widget.py
+
+# Kilo/agent temp files
+.playwright-mcp/
+.tmp_conversion_check/
+.azure/
+.github/agents/

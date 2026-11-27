@@ -1,0 +1,33 @@
+---
+name: Feature Request
+description: Suggest an idea for Aurelia Download Manager
+title: "[Feature]: "
+labels: ["enhancement"]
+assignees: []
+---
+
+## Feature Description
+A clear and concise description of the feature you'd like to see.
+
+## Problem Statement
+What problem does this feature solve? Is your feature request related to a problem?
+
+## Proposed Solution
+Describe the solution you'd like. Be as specific as possible.
+
+## Alternative Solutions
+Describe any alternative solutions or features you've considered.
+
+## Use Cases
+Describe specific scenarios where this feature would be useful.
+
+## Additional Context
+Add any other context, screenshots, or mockups about the feature request here.
+
+## Implementation Ideas (Optional)
+If you have technical knowledge, share any implementation ideas or considerations.
+
+## Checklist
+- [ ] I have searched existing issues for duplicates
+- [ ] This feature aligns with Aurelia's scope (desktop download manager)
+- [ ] I understand this is a volunteer project and implementation is not guaranteed

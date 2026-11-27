@@ -1,0 +1,40 @@
+# Auto detect text files and normalize line endings
+* text=auto eol=lf
+
+# Python
+*.py text eol=lf
+
+# Shell
+*.sh text eol=lf
+
+# YAML
+*.yml text eol=lf
+*.yaml text eol=lf
+
+# Markdown
+*.md text eol=lf
+
+# JSON
+*.json text eol=lf
+
+# Windows scripting
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.svg text eol=lf
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.eot binary
+
+# Exclude from diffs
+*.egg-info diff=ignore
+browser_extension.crx diff=ignore
+browser_extension.pem diff=ignore

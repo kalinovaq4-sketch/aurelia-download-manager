@@ -1,0 +1,104 @@
+site_name: Aurelia Download Manager
+site_description: A high-performance desktop download manager for HTTP(S) URLs with resume and segmented download support
+site_author: AditSoft Technologies Ltd.
+site_url: https://aditsoft.github.io/aurelia-download-manager/
+repo_url: https://github.com/aditsoft/aurelia-download-manager
+repo_name: aditsoft/aurelia-download-manager
+edit_uri: edit/main/docs/
+copyright: Copyright &copy; 2025 AditSoft Technologies Ltd.
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.highlight
+    - search.share
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+
+plugins:
+  # gen-files/literate-nav were removed: both pointed at files that are not in
+  # the repository (docs/gen_reference.py and docs/SUMMARY.md), so a docs build
+  # failed outright. The explicit `nav:` below is the single source of order.
+  - search
+  - autorefs
+
+markdown_extensions:
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.details
+  - admonition
+  - attr_list
+  - md_in_html
+  - toc:
+      permalink: true
+      toc_depth: 3
+
+nav:
+  - Home: index.md
+  - Getting Started:
+      - Installation: getting-started/installation.md
+      - Quick Start: getting-started/quick-start.md
+      - Configuration: getting-started/configuration.md
+  - User Guide:
+      - CLI Usage: user-guide/cli.md
+      - GUI Usage: user-guide/gui.md
+      - Browser Integration: user-guide/browser-integration.md
+      - Media Downloads: user-guide/media-downloads.md
+      - Advanced Features: user-guide/advanced.md
+  - Developer Guide:
+      - Architecture: developer-guide/architecture.md
+      - Contributing: developer-guide/contributing.md
+      - Testing: developer-guide/testing.md
+      - Building: developer-guide/building.md
+      - Releasing: developer-guide/releasing.md
+  - Reference:
+      - API Reference: reference/api.md
+      - Configuration Options: reference/configuration.md
+      - CLI Commands: reference/cli.md
+      - Browser Extension: reference/browser-extension.md
+  - Changelog: changelog.md
+  - License: license.md
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/aditsoft/aurelia-download-manager
+    - icon: fontawesome/brands/python
+      link: https://pypi.org/project/download-manager/
+  version:
+    provider: mike
+  # No analytics block: the configured Google Analytics property was the
+  # placeholder G-XXXXXXXXXX, which ships a broken tracker on a published site.
+  generator: false
+
+watch:
+  - docs/
+  - download_manager/
+  - mkdocs.yml

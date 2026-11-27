@@ -1,0 +1,63 @@
+END USER LICENSE AGREEMENT (EULA)
+
+Aurelia Download Manager
+Copyright © 2026 AditSoft Technologies Ltd. All Rights Reserved.
+IMPORTANT — READ CAREFULLY: This End User License Agreement ("Agreement") is a legal agreement between you (either an individual or a single legal entity, referred to as "User" or "You") and AditSoft Technologies Ltd ("Company," "We," or "Us") for the Aurelia Download Manager desktop software application, including all associated executables, browser extensions, bundled utilities (such as FFmpeg), media, and documentation (collectively, the "Software").
+By installing, copying, accessing, or using the Software, You agree to be bound by the terms of this Agreement. If You do not agree to these terms, do not install or use the Software.
+
+1. GRANT OF LICENSE
+
+Subject to Your compliance with the terms of this Agreement and payment of any applicable license fees, AditSoft Technologies Ltd grants You a revocable, non-exclusive, non-transferable, limited license to install and use the Software on a personal computer or workstation owned or controlled by You, strictly for personal or internal business purposes.
+• Trial / Free Tier (If Applicable): If You are using an evaluation or free version of the Software, certain features may be restricted or time-limited.
+• Commercial / Pro License: If You have purchased a valid activation key, Your license permits uninterrupted use of all unlocked features on the number of devices specified at the time of purchase.
+
+2. INTELLECTUAL PROPERTY & OWNERSHIP
+
+The Software is licensed, not sold. All title, ownership rights, source code, object code, user interface designs, trademarks, logos, and intellectual property rights in and to the Software remain the exclusive property of AditSoft Technologies Ltd. This Agreement does not grant You any rights to trademarks or service marks of AditSoft Technologies Ltd.
+
+3. RESTRICTIONS ON USE
+
+You agree that You shall NOT, and shall not permit any third party to:
+1. Reverse Engineer: Decompile, disassemble, decrypt, extract, or reverse-engineer the Software or attempt to derive its source code, except to the extent expressly permitted by applicable law.
+2. Modify or Create Derivative Works: Modify, adapt, translate, or create derivative works based on the Software or its bundled components.
+3. Redistribute or Resell: Rent, lease, lend, sell, sublicense, distribute, host, or make the Software available over a network for multiple users without prior written consent from AditSoft Technologies Ltd.
+4. Bypass Licensing Controls: Circumvent, disable, patch, crack, or tamper with any license key validation, activation mechanism, or technical protection built into the Software.
+5. Remove Notices: Alter or remove any copyright, trademark, or proprietary notices contained within the Software.
+
+4. LAWFUL USE & USER RESPONSIBILITY
+
+The Software is a general-purpose file transfer and media management utility. You are solely responsible for ensuring that Your use of the Software complies with all applicable local, national, and international laws, including copyright laws and the terms of service of third-party websites.
+• You agree not to use the Software to download, copy, convert, or distribute copyrighted material without explicit permission from the rightful copyright holder.
+• AditSoft Technologies Ltd does not host, index, endorse, or control any third-party content downloaded by You and assumes no liability for any misuse of the Software.
+
+5. THIRD-PARTY COMPONENTS
+
+The Software may include or bundle third-party open-source utilities (such as PySide6/Qt, FFmpeg, or yt-dlp), which are governed by their respective open-source licenses (such as LGPLv3, GPL, or Unlicense). Nothing in this Agreement limits Your rights under, or grants You rights that supersede, the terms of any applicable third-party open-source license. A list of third-party notices is available in the Software's installation directory (THIRD_PARTY_NOTICES.txt).
+
+6. UPDATES & SUPPORT
+
+AditSoft Technologies Ltd may, from time to time, provide updates, patches, bug fixes, or feature upgrades. Unless accompanied by a separate license agreement, any updates shall be governed by this Agreement. We reserve the right to modify or discontinue features or support for older versions at any time.
+
+7. DISCLAIMER OF WARRANTIES
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE," WITH ALL FAULTS AND WITHOUT WARRANTY OF ANY KIND. ADITSOFT TECHNOLOGIES LTD DISCLAIMS ALL WARRANTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, RELIABILITY, AND NON-INFRINGEMENT. WE DO NOT WARRANT THAT THE SOFTWARE WILL BE UNINTERRUPTED, ERROR-FREE, OR COMPATIBLE WITH ALL THIRD-PARTY WEBSITES OR HARDWARE DEVICES.
+
+8. LIMITATION OF LIABILITY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL ADITSOFT TECHNOLOGIES LTD, ITS DIRECTORS, EMPLOYEES, OR AFFILIATES BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES (INCLUDING, WITHOUT LIMITATION, LOSS OF DATA, LOSS OF PROFITS, CORRUPTED FILES, BUSINESS INTERRUPTION, OR HARDWARE DAMAGE) ARISING OUT OF OR RELATED TO THE USE OR INABILITY TO USE THE SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES. OUR TOTAL CUMULATIVE LIABILITY SHALL NOT EXCEED THE AMOUNT ACTUALLY PAID BY YOU FOR THE SOFTWARE LICENSE.
+
+9. TERMINATION
+
+This Agreement is effective until terminated. Your rights under this Agreement will terminate automatically without notice if You fail to comply with any of its terms. Upon termination, You must immediately cease all use of the Software and destroy all copies in Your possession.
+
+10. GOVERNING LAW & JURISDICTION
+
+This Agreement shall be governed by and construed in accordance with the laws of the Republic of Uganda, without regard to its conflict of law principles. Any disputes arising under or in connection with this Agreement shall be subject to the exclusive jurisdiction of the competent courts of Kampala, Uganda.
+
+11. CONTACT INFORMATION
+
+For licensing inquiries, support, or legal notices, please contact:
+AditSoft Technologies Ltd
+Kampala, Uganda
+Website: https://www.aditsoftcare.com
+Email: support@Aditsoftcare.com

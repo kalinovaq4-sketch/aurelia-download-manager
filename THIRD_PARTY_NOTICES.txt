@@ -1,0 +1,53 @@
+THIRD-PARTY OPEN-SOURCE NOTICES
+Aurelia Download Manager
+Copyright © 2026 AditSoft Technologies Ltd.
+
+This file provides attribution and license references for third-party components included with or used by Aurelia Download Manager. Applicable component licenses are available from the component owners and may also be included by the package or source distribution.
+
+1. PySide6 / Qt for Python
+PySide6 is the official set of Python bindings for the Qt framework.
+License: GNU Lesser General Public License v3 (LGPLv3).
+Project: https://wiki.qt.io/Qt_for_Python
+
+2. FFmpeg
+FFmpeg is used for media extraction, merging, conversion, and audio/video processing.
+License: The FFmpeg project may be distributed under GPL or LGPL depending on build configuration. The bundled build's specific licensing and source obligations are governed by the binary build included with the Software.
+Project: https://ffmpeg.org/
+Source: https://ffmpeg.org/download.html
+
+3. yt-dlp
+yt-dlp is used for supported streaming-site media extraction.
+License: The Unlicense (public domain dedication).
+Project: https://github.com/yt-dlp/yt-dlp
+
+4. imageio-ffmpeg
+imageio-ffmpeg provides a convenient packaged FFmpeg binary and Python integration.
+License: imageio-ffmpeg is released under the BSD 2-Clause license; its bundled FFmpeg binary may be subject to FFmpeg build licensing.
+Project: https://github.com/imageio/imageio-ffmpeg
+
+5. HTTP and Web Components
+The following packages are used for HTTP, proxy, and browser/network integration:
+
+- httpx: BSD 3-Clause License.
+- curl-cffi: MIT License.
+- croniter: MIT License.
+- psutil: BSD 3-Clause License.
+- PyYAML: MIT License.
+- tomli / tomli-w: MIT License.
+
+Project references:
+- httpx: https://www.python-httpx.org/
+- curl-cffi: https://github.com/yifeikong/curl-cffi
+- croniter: https://github.com/kiorky/croniter
+- psutil: https://github.com/giampaolo/psutil
+- PyYAML: https://pyyaml.org/
+- tomli: https://github.com/hukkin/tomli
+- tomli-w: https://github.com/hukkin/tomli-w
+
+6. Runtime and Packaging Components
+PyInstaller and setuptools may be used for building and packaging the application.
+- PyInstaller: GPL-2.0-or-later with an application-bundling exception.
+- setuptools: MIT License.
+Project: https://pyinstaller.org/ and https://setuptools.pypa.io/
+
+This list is provided for attribution and convenience. If a third-party license requires source or additional notices, those notices and license texts apply independently of this file and of the Aurelia Download Manager EULA.

@@ -1,0 +1,219 @@
+[project]
+name = "aurelia-download-manager"
+version = "1.0.0"
+description = "High-performance download manager with resume, segmented downloads, and media extraction"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "AditSoft Technologies Ltd."}]
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6>=6.7",
+    "aiohttp>=3.9",
+    "yt-dlp[default,curl-cffi]>=2024.1",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "python-dotenv>=1.0",
+    "Pillow>=10.4",
+    "pandas>=2.2",
+    "pypandoc>=1.13",
+    "py7zr>=0.21",
+]
+
+[project.scripts]
+download-manager = "download_manager.app:main"
+download-manager-gui = "download_manager.__main__:main"
+aurelia-autostart = "download_manager.app:autostart_main"
+aurelia-browser-service = "download_manager.browser_service:run"
+aurelia-browser-setup = "download_manager.browser_setup:main"
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "pytest-cov>=5.0",
+    "pytest-mock>=3.12",
+    "ruff>=0.5",
+    "mypy>=1.10",
+    "pre-commit>=3.6",
+    "sphinx>=7.3",
+    "sphinx-autodoc2>=0.5",
+    "sphinx-rtd-theme>=2.0",
+    "myst-parser>=2.0",
+]
+docs = [
+    "sphinx>=7.3",
+    "sphinx-autodoc2>=0.5",
+    "sphinx-rtd-theme>=2.0",
+    "myst-parser>=2.0",
+]
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = [
+    "download_manager",
+    "download_manager.ui",
+    "download_manager.assets",
+    "download_manager.i18n",
+    "download_manager.core",
+    "download_manager.di",
+    "download_manager.domain",
+    "download_manager.infrastructure",
+    "download_manager.observability",
+    "download_manager.plugins",
+    "download_manager.services",
+    "download_manager.ui.viewmodels",
+]
+package-data = { "download_manager" = ["assets/*.svg", "assets/*", "assets/*/*", "py.typed"], "download_manager.i18n" = ["translations/*.json"] }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = "test_*.py"
+python_classes = "*Tests"
+python_functions = "test_*"
+addopts = "-v --strict-markers --strict-config"
+markers = [
+    "unit: Unit tests",
+    "integration: Integration tests",
+    "slow: Slow tests",
+    "network: Tests requiring network",
+    "ffmpeg: Tests requiring FFmpeg",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore::PendingDeprecationWarning",
+]
+
+[tool.coverage.run]
+source = ["download_manager"]
+omit = [
+    "*/tests/*",
+    "*/__pycache__/*",
+    "*/migrations/*",
+]
+branch = true
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+]
+fail_under = 80
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "C4",  # flake8-comprehensions
+    "SIM", # flake8-simplify
+    "T20", # flake8-print
+]
+ignore = [
+    "E501",  # line too long (handled by formatter)
+    "B008",  # function calls in default arguments
+    "SIM103", # return boolean in if
+]
+[tool.ruff.per-file-ignores]
+"tests/*" = ["S101", "S106"]  # allow assert and hardcoded secrets in tests
+"docs/conf.py" = ["S101"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+docstring-code-format = true
+preview = false
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_no_return = true
+strict_equality = true
+
+[[tool.mypy.overrides]]
+# Test files
+module = "tests.*"
+allow_untyped_defs = true
+disallow_untyped_defs = false
+
+[[tool.mypy.overrides]]
+# Third-party without stubs
+module = [
+    "aiohttp.*",
+    "yt_dlp.*",
+    "PySide6.*",
+]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Config
+module = "download_manager.config_v2"
+ignore_errors = true
+
+[[tool.mypy.overrides]]
+# Qt UI
+module = "download_manager.ui.*"
+warn_unused_ignores = false
+
+[[tool.mypy.overrides]]
+# Protocols
+module = "download_manager.protocols"
+warn_return_any = false
+
+[[tool.mypy.overrides]]
+# Events
+module = "download_manager.events"
+warn_return_any = false
+
+[[tool.mypy.overrides]]
+# Structured logging
+module = "download_manager.structured_logging"
+warn_return_any = false
+
+[[tool.mypy.overrides]]
+# Health checks
+module = "download_manager.health"
+warn_return_any = false
+
+[[tool.mypy.overrides]]
+# Security
+module = "download_manager.security"
+warn_return_any = false
+
+[tool.pre-commit-hooks]
+# See .pre-commit-config.yaml for actual hooks
+
+[tool.sphinx-autodoc2]
+packages = [
+    {path = "../download_manager", exclude = ["**/tests/**", "**/__pycache__/**"]},
+]
+render_plugin = "myst"
+
+[tool.myst]
+enable_extensions = [
+    "colon_fence",
+    "deflist",
+    "html_admonition",
+    "html_image",
+]
+
+[tool.bandit]
+exclude_dirs = ["tests", "docs", "venv", ".venv"]
+skips = ["B101", "B601"]  # assert and shell injection (controlled)
