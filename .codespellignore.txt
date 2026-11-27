@@ -1,0 +1,17 @@
+# Project-specific terms that codespell would otherwise flag as typos.
+# One term per line. See: codespell --user-words-add
+aurelia
+yt-dlp
+ytdlp
+pyside
+nvenc
+vaapi
+qcow
+avc
+hevc
+m4a
+webm
+mkv
+str
+nd
+ndownloads

@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import random
 import socket
 import threading
@@ -59,7 +60,12 @@ BACKOFF_CAP_SECONDS = 30.0
 #: Global session pool for HTTP keep-alive and connection reuse
 _SESSION_POOL: dict[str, OpenerDirector] = {}
 _SESSION_POOL_LOCK = threading.Lock()
-_MAX_SESSION_POOL_SIZE = 32
+_MAX_SESSION_POOL_SIZE = 64
+
+#: DNS cache for instant connection warmup
+_DNS_CACHE: dict[str, tuple[str, float]] = {}
+_DNS_CACHE_LOCK = threading.Lock()
+_DNS_CACHE_TTL = 300.0  # 5 minutes
 
 
 def _get_session_pool_key(url: str, request_headers: dict[str, str] | None) -> str:
@@ -78,6 +84,26 @@ def _get_session_pool_key(url: str, request_headers: dict[str, str] | None) -> s
         if relevant:
             header_key = "|" + "|".join(f"{k}:{v}" for k, v in sorted(relevant.items()))
     return host_key + header_key
+
+
+def _resolve_and_cache_host(url: str) -> str:
+    """Resolve hostname to IP and cache for instant warmup."""
+    from urllib.parse import urlsplit
+
+    parsed = urlsplit(url)
+    host = parsed.netloc
+    now = time.monotonic()
+    with _DNS_CACHE_LOCK:
+        if host in _DNS_CACHE:
+            ip, cached_time = _DNS_CACHE[host]
+            if now - cached_time < _DNS_CACHE_TTL:
+                return ip
+        try:
+            ip = socket.gethostbyname(host.split(":")[0])
+            _DNS_CACHE[host] = (ip, now)
+            return ip
+        except OSError:
+            return host
 
 
 def _get_or_create_session(
@@ -164,6 +190,15 @@ class DownloadWorker(threading.Thread):
     downloads of multiple segments that are later concatenated.
     """
 
+    #: Rolling speed window for work stealing decisions (300 ms)
+    SPEED_WINDOW_SECONDS = 0.3
+    #: Minimum chunk size for high-throughput aligned reads/writes
+    MIN_CHUNK_SIZE = 512 * 1024
+    #: Optimal chunk size for maximum throughput (1 MB)
+    OPTIMAL_CHUNK_SIZE = 1024 * 1024
+    #: Threshold for work stealing (40% of average speed)
+    STEAL_SPEED_THRESHOLD = 0.4
+
     def __init__(
         self,
         url: str,
@@ -173,14 +208,15 @@ class DownloadWorker(threading.Thread):
         progress_callback: ProgressCallback | None = None,
         cancel_event: threading.Event | None = None,
         timeout: int = 30,
-        chunk_size: int = 256 * 1024,
+        chunk_size: int = 1024 * 1024,  # 1 MB default for high throughput
         bandwidth_limiter: BandwidthLimiter | None = None,
         max_retries: int = 5,
         request_headers: dict[str, str] | None = None,
         session: OpenerDirector | None = None,
-        work_stealing_enabled: bool = False,
+        work_stealing_enabled: bool = True,
         steal_callback: Callable[[int, int], tuple[int, int] | None] | None = None,
         file_lock: threading.Lock | None = None,
+        total_file_size: int = 0,
     ) -> None:
         super().__init__(daemon=True)
         self.url: str = validate_url(url)
@@ -190,7 +226,7 @@ class DownloadWorker(threading.Thread):
         self.progress_callback: ProgressCallback | None = progress_callback
         self.cancel_event: threading.Event | None = cancel_event
         self.timeout: int = timeout
-        self.chunk_size: int = chunk_size
+        self.chunk_size: int = max(self.MIN_CHUNK_SIZE, chunk_size)
         self.bandwidth_limiter = bandwidth_limiter
         self.max_retries: int = max(0, max_retries)
         self.request_headers = {
@@ -202,9 +238,13 @@ class DownloadWorker(threading.Thread):
         self.work_stealing_enabled: bool = work_stealing_enabled
         self.steal_callback: Callable[[int, int], tuple[int, int] | None] | None = steal_callback
         self._file_lock: threading.Lock | None = file_lock
+        self.total_file_size: int = total_file_size
         self.bytes_downloaded: int = 0
         self.exception: Exception | None = None
         self._completed_normally: bool = False
+        # Rolling speed tracking for work stealing
+        self._speed_samples: list[tuple[float, int]] = []  # (timestamp, bytes)
+        self._last_speed_check: float = 0.0
 
     def run(self) -> None:
         try:
@@ -367,9 +407,38 @@ class DownloadWorker(threading.Thread):
         except OSError:
             pass
         try:
+            # 4 MB receive buffer for high-latency international servers
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
         except OSError:
             pass
+        try:
+            # 4 MB send buffer
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 * 1024 * 1024)
+        except OSError:
+            pass
+
+    def _record_speed_sample(self, bytes_count: int) -> None:
+        """Record a speed sample for rolling average calculation."""
+        now = time.monotonic()
+        self._speed_samples.append((now, bytes_count))
+        # Keep only samples within the window
+        cutoff = now - self.SPEED_WINDOW_SECONDS
+        self._speed_samples = [(t, b) for t, b in self._speed_samples if t >= cutoff]
+
+    def _get_current_speed_mbps(self) -> float:
+        """Get current speed in MB/s over the rolling window."""
+        now = time.monotonic()
+        if not self._speed_samples:
+            return 0.0
+        cutoff = now - self.SPEED_WINDOW_SECONDS
+        recent = [(t, b) for t, b in self._speed_samples if t >= cutoff]
+        if len(recent) < 2:
+            return 0.0
+        time_span = recent[-1][0] - recent[0][0]
+        if time_span <= 0:
+            return 0.0
+        total_bytes = sum(b for _, b in recent)
+        return (total_bytes / time_span) / (1024 * 1024)
 
     def _write_stream(self, response: Any, range_start: int, range_end: int) -> None:
         Path(self.output_path).parent.mkdir(parents=True, exist_ok=True)
@@ -399,6 +468,8 @@ class DownloadWorker(threading.Thread):
                         self.bandwidth_limiter.wait_for_chunk(len(chunk), self.cancel_event)
                     handle.write(chunk)
                     self.bytes_downloaded += len(chunk)
+                    # Record speed sample for work stealing
+                    self._record_speed_sample(len(chunk))
                     if self.progress_callback is not None:
                         self.progress_callback(self.bytes_downloaded)
 
@@ -417,6 +488,31 @@ class DownloadWorker(threading.Thread):
             )
 
 
+def _preallocate_sparse_file(path: Path, total_size: int) -> None:
+    """Pre-allocate a sparse file instantly using OS-level calls.
+
+    On Windows, uses truncate (sparse files are created automatically on NTFS).
+    On POSIX, uses fallocate where available for instant sparse allocation.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        # File exists, just ensure it's the right size
+        with path.open("r+b") as f:
+            current_size = f.seek(0, 2)
+            if current_size < total_size:
+                f.truncate(total_size)
+        return
+
+    # Create new file and pre-allocate
+    with path.open("wb") as f:
+        # Try fallocate for instant sparse allocation (Linux)
+        try:
+            os.fallocate(f.fileno(), 0, 0, total_size)
+        except (OSError, AttributeError):
+            # Fallback to truncate (works on all platforms including Windows NTFS)
+            f.truncate(total_size)
+
+
 def download_segment(
     url: str,
     range_start: int,
@@ -425,12 +521,14 @@ def download_segment(
     progress_callback: ProgressCallback | None = None,
     cancel_event: threading.Event | None = None,
     timeout: int = 30,
-    chunk_size: int = 256 * 1024,
+    chunk_size: int = 1024 * 1024,
     bandwidth_limiter: BandwidthLimiter | None = None,
     request_headers: dict[str, str] | None = None,
     session: OpenerDirector | None = None,
-    work_stealing_enabled: bool = False,
+    work_stealing_enabled: bool = True,
     steal_callback: Callable[[int, int], tuple[int, int] | None] | None = None,
+    file_lock: threading.Lock | None = None,
+    total_file_size: int = 0,
 ) -> DownloadWorker:
     worker = DownloadWorker(
         url,
@@ -446,6 +544,13 @@ def download_segment(
         session=session,
         work_stealing_enabled=work_stealing_enabled,
         steal_callback=steal_callback,
+        file_lock=file_lock,
+        total_file_size=total_file_size,
     )
     worker.start()
     return worker
+
+
+def preallocate_target_file(path: str | Path, total_size: int) -> None:
+    """Public helper to pre-allocate a sparse target file instantly."""
+    _preallocate_sparse_file(Path(path), total_size)

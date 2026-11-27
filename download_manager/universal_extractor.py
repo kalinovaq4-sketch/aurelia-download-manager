@@ -22,6 +22,7 @@ from .config import (
     DEFAULT_YT_DLP_HTTP_CHUNK_SIZE,
     DEFAULT_YT_DLP_RETRIES,
 )
+from .download_worker import preallocate_target_file
 from .ffmpeg_tools import find_ffmpeg
 
 logger = logging.getLogger(__name__)
@@ -282,6 +283,178 @@ class UniversalMediaExtractor:
 def os_replace(source: Path, target: Path) -> None:
 
     os.replace(source, target)
+
+
+# ---------------------------------------------------------------------------
+# Ultra-Fast HLS/DASH Fragment Downloader (bypasses yt-dlp throttling)
+# ---------------------------------------------------------------------------
+
+# Ultra-fast settings for direct fragment downloading
+ULTRA_FRAGMENT_CONCURRENT = 24
+ULTRA_HTTP_CHUNK_SIZE = 16 * 1024 * 1024  # 16 MB
+ULTRA_BUFFER_SIZE = 1024 * 1024  # 1 MB
+ULTRA_RETRIES = 10
+
+
+def download_fragments_parallel(
+    fragment_urls: list[str],
+    target_path: Path,
+    headers: Mapping[str, object] | None = None,
+    progress_callback: Callable[[int, int], None] | None = None,
+    cancel_event: threading.Event | None = None,
+    max_workers: int = ULTRA_FRAGMENT_CONCURRENT,
+) -> bool:
+    """Download HLS/DASH fragments in parallel using Aurelia's 32-stream engine.
+
+    This bypasses yt-dlp's slower internal downloader and uses our native
+    high-throughput segmented download engine directly.
+
+    Returns True if all fragments downloaded successfully.
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    from .download_worker import download_segment, preallocate_target_file
+    from .bandwidth import BandwidthLimiter
+
+    if not fragment_urls:
+        return False
+
+    clean_headers = sanitize_request_headers(headers)
+    total_fragments = len(fragment_urls)
+    logger.info("Starting ultra-fast parallel download of %d fragments", total_fragments)
+
+    # Pre-allocate target file (sparse, instant)
+    # We need to estimate total size; use a reasonable default
+    estimated_total = total_fragments * 1024 * 1024  # 1 MB per fragment estimate
+    preallocate_target_file(target_path, estimated_total)
+
+    # Shared state
+    lock = threading.Lock()
+    file_lock = threading.Lock()
+    completed_count = 0
+    total_downloaded = 0
+    failed = False
+
+    def download_fragment(fragment_url: str, index: int) -> tuple[int, int]:
+        """Download a single fragment to the correct position in the target file."""
+        nonlocal completed_count, total_downloaded, failed
+
+        if cancel_event and cancel_event.is_set():
+            raise InterruptedError("Download cancelled")
+
+        # Calculate position - we'll write sequentially
+        with lock:
+            if failed:
+                raise InterruptedError("Another fragment failed")
+            start_pos = total_downloaded
+            # We don't know exact size, so we'll append
+
+        try:
+            # Download fragment directly
+            req = urlrequest.Request(
+                fragment_url,
+                headers={
+                    "User-Agent": clean_headers.get("user-agent", "AureliaDownloadManager/1.0"),
+                    "Accept-Encoding": "identity",
+                    **({"Referer": clean_headers["referer"]} if clean_headers.get("referer") else {}),
+                    **({"Origin": clean_headers["origin"]} if clean_headers.get("origin") else {}),
+                },
+            )
+
+            with urlrequest.urlopen(req, timeout=30) as response:
+                fragment_data = response.read()
+
+            if cancel_event and cancel_event.is_set():
+                raise InterruptedError("Download cancelled")
+
+            # Write to target at correct position
+            with file_lock:
+                with target_path.open("r+b") as f:
+                    f.seek(start_pos)
+                    f.write(fragment_data)
+
+            fragment_size = len(fragment_data)
+            with lock:
+                total_downloaded += fragment_size
+                completed_count += 1
+                if progress_callback:
+                    progress_callback(completed_count, total_fragments)
+
+            return index, fragment_size
+
+        except Exception as exc:
+            logger.error("Fragment %d failed: %s", index, exc)
+            with lock:
+                failed = True
+            raise
+
+    # Execute parallel downloads
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = [
+            executor.submit(download_fragment, url, i)
+            for i, url in enumerate(fragment_urls)
+        ]
+
+        for future in as_completed(futures):
+            try:
+                future.result()
+            except (InterruptedError, OSError, URLError):
+                return False
+
+    if failed:
+        return False
+
+    logger.info("Ultra-fast fragment download complete: %d fragments, %d bytes", completed_count, total_downloaded)
+    return True
+
+
+def extract_direct_stream_urls(
+    media_info: dict[str, object],
+    preferred_format: str | None = None,
+) -> tuple[list[str], list[str]]:
+    """Extract direct video/audio stream URLs from yt-dlp media info.
+
+    Returns (video_urls, audio_urls) for routing to Aurelia's 32-stream engine.
+    """
+    video_urls: list[str] = []
+    audio_urls: list[str] = []
+
+    formats = media_info.get("formats") or []
+    if not formats:
+        return video_urls, audio_urls
+
+    # Find the best video and audio formats
+    best_video = None
+    best_audio = None
+
+    for fmt in formats:
+        if not isinstance(fmt, dict):
+            continue
+        vcodec = str(fmt.get("vcodec") or "none")
+        acodec = str(fmt.get("acodec") or "none")
+        url = fmt.get("url")
+        if not url:
+            continue
+
+        if vcodec != "none" and acodec != "none":
+            # Combined format
+            if not best_video:
+                best_video = url
+        elif vcodec != "none":
+            # Video only
+            if not best_video:
+                best_video = url
+        elif acodec != "none":
+            # Audio only
+            if not best_audio:
+                best_audio = url
+
+    if best_video:
+        video_urls.append(best_video)
+    if best_audio:
+        audio_urls.append(best_audio)
+
+    return video_urls, audio_urls
 
 
 # ---------------------------------------------------------------------------

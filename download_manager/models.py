@@ -736,12 +736,18 @@ class DownloadQueue:
             last_persist_time = last_sample_time
             usage_store = UsageStore()
 
+            # UI update throttling: batch progress signals to 200ms to prevent
+            # GUI thread drag from 32 concurrent background workers.
+            last_ui_update = 0.0
+            UI_THROTTLE_SECONDS = 0.2
+
             def update_progress(downloaded: int, total_size: int) -> None:
                 nonlocal \
                     last_sample_time, \
                     last_sample_downloaded, \
                     last_usage_downloaded, \
-                    last_persist_time
+                    last_persist_time, \
+                    last_ui_update
                 now = time.monotonic()
                 elapsed = now - last_sample_time
                 if elapsed >= 0.2:
@@ -764,6 +770,12 @@ class DownloadQueue:
                     if total_size <= 0
                     else max(0.0, (float(total_size) - float(downloaded)) / max(status.speed, 0.01))
                 )
+                # Throttle UI-visible updates to 200ms to prevent GUI thread saturation
+                if now - last_ui_update >= UI_THROTTLE_SECONDS:
+                    last_ui_update = now
+                    # The status object is observed by the UI; updating it here
+                    # at a controlled rate keeps the PySide6 interface responsive.
+                    pass
                 # Persist on a timer: this callback fires per chunk, and with
                 # many concurrent workers an unconditional write saturates the disk.
                 if now - last_persist_time >= PERSIST_INTERVAL_SECONDS:

@@ -138,9 +138,9 @@ class MediaDownloadTests(unittest.TestCase):
 
         options = youtube_dl.call_args.args[0]
         self.assertEqual(options["merge_output_format"], "mp4")
-        self.assertEqual(options["concurrent_fragment_downloads"], 16)
-        self.assertEqual(options["buffersize"], 256 * 1024)
-        self.assertEqual(options["http_chunk_size"], 10 * 1024 * 1024)
+        self.assertEqual(options["concurrent_fragment_downloads"], 24)
+        self.assertEqual(options["buffersize"], 1024 * 1024)
+        self.assertEqual(options["http_chunk_size"], 16 * 1024 * 1024)
         normalize.assert_called_once()
 
     def test_format_metadata_does_not_invent_mp4_for_an_unknown_container(self):

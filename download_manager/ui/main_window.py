@@ -35,6 +35,11 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
+try:
+    import shiboken6
+except ImportError:  # pragma: no cover - shiboken6 is always present with PySide6
+    shiboken6 = None  # type: ignore[assignment]
+
 from PySide6.QtCore import (
     QDateTime,
     QEasingCurve,
@@ -263,6 +268,7 @@ BRIDGE_RESTART_ATTEMPTS = 3
 # Enterprise responsive breakpoints (logical pixels, compared against scaled width)
 BP_LARGE_DESKTOP = 1360  # >= 1360: Full layout
 BP_STANDARD_LAPTOP = 1024  # 1024-1359: Compact layout
+BP_BIG_SCREEN = 2200  # >= 2200: Big screens / 4K TVs
 # < 1024: Compact/half-screen layout
 
 BP_COMPACT_WIDTH = 1024
@@ -1446,7 +1452,7 @@ class DownloadWindow(QMainWindow):
         self.showNormal()
         self.activateWindow()
         _safe_raise(self)
-        QTimer.singleShot(0, self.show_pending_first_run_tour)
+        QTimer.singleShot(0, lambda: self.show_pending_first_run_tour() if (shiboken6.isValid(self) if shiboken6 else True) else None)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         self._pending_size = (event.size().width(), event.size().height())
@@ -1478,7 +1484,8 @@ class DownloadWindow(QMainWindow):
         short_viewport = height < BP_COMPACT_HEIGHT
 
         # Determine responsive tier
-        is_large_desktop = width >= BP_LARGE_DESKTOP
+        is_big_screen = width >= BP_BIG_SCREEN
+        is_large_desktop = width >= BP_LARGE_DESKTOP and not is_big_screen
         is_standard_laptop = BP_STANDARD_LAPTOP <= width < BP_LARGE_DESKTOP
         is_compact = width < BP_STANDARD_LAPTOP
 
@@ -1492,7 +1499,10 @@ class DownloadWindow(QMainWindow):
         self.action_card.setFixedHeight(scale(40 if very_short else 48))
 
         # Update root layout margins and spacing per tier
-        if is_large_desktop:
+        if is_big_screen:
+            body_margin = scale(18)
+            root_spacing = scale(12)
+        elif is_large_desktop:
             body_margin = scale(14)
             root_spacing = scale(10)
         elif is_standard_laptop:
@@ -1508,7 +1518,10 @@ class DownloadWindow(QMainWindow):
         self._root_layout.setContentsMargins(body_margin, body_margin, body_margin, body_margin)
 
         if hasattr(self, "_content_column"):
-            if width >= 1680:
+            if is_big_screen:
+                self._content_column.setMaximumWidth(scale(2400))
+                self._workspace_layout.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            elif width >= 1680:
                 self._content_column.setMaximumWidth(scale(1680))
                 self._workspace_layout.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             else:
@@ -1518,7 +1531,7 @@ class DownloadWindow(QMainWindow):
 
         # On laptop-width screens and below, stack the filter bar above the URL
         # entry so neither control is pushed off the right edge of the window.
-        wide_order = is_large_desktop
+        wide_order = is_big_screen or is_large_desktop
         url_card, overview_bar, action_card = self.url_card, self.overview_bar, self.action_card
         order = (
             (url_card, overview_bar, action_card)
@@ -1539,7 +1552,17 @@ class DownloadWindow(QMainWindow):
 
         # Details panel visibility per tier
         details = self.splitter.widget(1) if self.splitter.count() > 1 else None
-        if is_large_desktop and not short_viewport:
+        if is_big_screen and not short_viewport:
+            # Big screen / 4K: DetailsCard at 400px, always visible with extra breathing room
+            self._narrow_details_active = False
+            self.queue_container.setVisible(True)
+            if details is not None:
+                details.setVisible(True)
+                details.setMaximumWidth(scale(400))
+                details.setMinimumWidth(scale(360))
+            self._details_visible = True
+            self.details_toggle_button.setVisible(False)
+        elif is_large_desktop and not short_viewport:
             # Large desktop: DetailsCard at 320px, always visible
             self._narrow_details_active = False
             self.queue_container.setVisible(True)
@@ -4227,7 +4250,7 @@ def launch_app() -> None:
         _safe_raise(window)
         if splash is not None:
             splash.finish(window)
-        QTimer.singleShot(0, window.show_pending_first_run_tour)
+        QTimer.singleShot(0, lambda: window.show_pending_first_run_tour() if (shiboken6.isValid(window) if shiboken6 else True) else None)  # noqa: F821
 
     def prepare_for_shutdown() -> None:
         for managed_window in window_holder:

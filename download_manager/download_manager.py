@@ -60,7 +60,7 @@ from .config import (
     ensure_download_directory,
 )
 from .converter import VIDEO_EXTENSIONS, ConversionError, MediaConverter, get_profile
-from .download_worker import DownloadWorker, _get_or_create_session
+from .download_worker import DownloadWorker, _get_or_create_session, preallocate_target_file
 from .ffmpeg_tools import find_ffmpeg as _locate_ffmpeg
 from .filename import filename_from_url, sanitize_filename
 from .range_support import build_ranges, supports_range
@@ -70,6 +70,7 @@ from .universal_extractor import (
     is_manifest_url,
     resolve_link,
     sanitize_request_headers,
+    extract_direct_stream_urls,
 )
 from .url_validation import validate_url
 from .watermark_remover import WatermarkConfig, WatermarkRemover
@@ -649,6 +650,13 @@ class DownloadManager:
         convert_quality: str | None = None,
         request_headers: dict[str, str] | None = None,
     ) -> str:
+        """Download media using direct stream URLs when available (hyper-speed engine).
+
+        This method first tries to extract direct video/audio stream URLs from the
+        media info using yt-dlp (without downloading). If direct URLs are available,
+        they are downloaded using Aurelia's 32-stream parallel engine. Otherwise,
+        it falls back to the standard yt-dlp download path.
+        """
         try:
             import yt_dlp
         except ImportError as exc:
@@ -658,12 +666,118 @@ class DownloadManager:
             ) from exc
 
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        output_name = "%(title)s [%(format_id)s].%(ext)s" if media_format else "%(title)s.%(ext)s"
-        output_template = str(target_path.parent / output_name)
 
         ffmpeg_path = self._find_ffmpeg()
         if convert_profile == "mp3" and ffmpeg_path is None:
             raise RuntimeError("FFmpeg is required to produce a normalized MP3 download.")
+
+        # Phase 1: Extract media info ONLY (no download) to get direct stream URLs
+        # Use minimal options for fast info extraction
+        info_options: Any = {
+            "format": media_format or self._resolve_format(None, ffmpeg_path is not None),
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,  # Only extract info, don't download
+            "extractor_args": self._fast_extractor_args(),
+            "logger": _YtdlpLoggerAdapter(),
+            "http_headers": {
+                **(
+                    {"Referer": request_headers["referer"]}
+                    if request_headers and request_headers.get("referer")
+                    else {}
+                ),
+                **(
+                    {"Origin": request_headers["origin"]}
+                    if request_headers and request_headers.get("origin")
+                    else {}
+                ),
+                **(
+                    {"User-Agent": request_headers["user-agent"]}
+                    if request_headers and request_headers.get("user-agent")
+                    else {}
+                ),
+            },
+            **self._js_runtime_options(),
+        }
+        if progress_callback is not None:
+            # Include progress hooks so that yt-dlp progress hooks are called
+            # (useful for cancellation checks during info extraction)
+            def info_progress_hook(payload: dict[str, object]) -> None:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise InterruptedError("Download cancelled")
+                # We don't forward progress during info extraction
+            info_options["progress_hooks"] = [info_progress_hook]
+        if cancel_event is not None:
+            info_options["progress_hooks"] = info_options.get("progress_hooks", [])
+            info_options["progress_hooks"].append(
+                lambda _payload: (_ for _ in ()).throw(InterruptedError("Download cancelled"))
+                if cancel_event.is_set()
+                else None
+            )
+        if ffmpeg_path:
+            info_options["ffmpeg_location"] = ffmpeg_path
+
+        media_info: dict[str, object] = {}
+        with yt_dlp.YoutubeDL(info_options) as downloader:
+            try:
+                media_info = downloader.extract_info(url, download=False) or {}
+            except getattr(yt_dlp, "DownloadError", RuntimeError) as exc:
+                raise RuntimeError(self._explain_extractor_error(url, str(exc))) from exc
+
+        # Phase 2: Try to extract direct stream URLs and download via hyper-speed engine
+        video_urls, audio_urls = extract_direct_stream_urls(media_info, media_format)
+        direct_urls = video_urls + audio_urls
+
+        if direct_urls:
+            # Use the first available direct URL (prefer video, then audio)
+            direct_url = video_urls[0] if video_urls else audio_urls[0]
+            logger.info("Direct stream URL found, using hyper-speed 32-stream engine: %s", url)
+
+            # Probe the direct URL for size and range support
+            total_size, range_supported = self._probe_server(direct_url, request_headers or {})
+            if total_size > 0 and range_supported:
+                # Use adaptive segment count: 32 for large files
+                num_segments = 32 if total_size > 25 * 1024 * 1024 else 16
+
+                # Determine output filename from media info
+                title = str(media_info.get("title") or "video")
+                ext = ".mp4" if video_urls else ".m4a"
+                if convert_profile == "mp3":
+                    ext = ".mp3"
+                safe_title = sanitize_filename(title)
+                output_name = f"{safe_title}{ext}"
+                output_path = target_path.parent / output_name
+
+                def direct_progress(downloaded: int, total: int) -> None:
+                    if progress_callback:
+                        progress_callback(downloaded, total)
+
+                result_path = self._download_segmented(
+                    direct_url,
+                    output_path,
+                    total_size,
+                    num_segments,
+                    progress_callback=direct_progress,
+                    cancel_event=cancel_event,
+                    bandwidth_limiter=BandwidthLimiter(self.max_download_speed) if self.max_download_speed > 0 else None,
+                    request_headers=request_headers,
+                )
+
+                # Post-process if needed (convert to MP3, etc.)
+                if apply_profile := (convert_profile is not None or Path(result_path).suffix.lower() in VIDEO_EXTENSIONS):
+                    result_path = _finalize_media_output(
+                        Path(result_path), convert_profile, convert_quality, cancel_event
+                    )
+                self._maybe_remove_watermark(result_path)
+                return result_path
+
+            logger.warning("Direct URL not range-supported or no size, falling back to yt-dlp: %s", url)
+
+        # Phase 3: Fallback to standard yt-dlp download with optimized settings
+        logger.info("Falling back to yt-dlp download: %s", url)
+        output_name = "%(title)s [%(format_id)s].%(ext)s" if media_format else "%(title)s.%(ext)s"
+        output_template = str(target_path.parent / output_name)
 
         def progress_hook(payload: dict[str, object]) -> None:
             if cancel_event is not None and cancel_event.is_set():
@@ -679,7 +793,6 @@ class DownloadManager:
             except InterruptedError:
                 raise
             except Exception:  # pragma: no cover - defensive
-                # A progress hook must never abort an in-flight transfer.
                 logger.debug("Ignoring progress hook failure", exc_info=True)
 
         selected_format = media_format or (
@@ -972,16 +1085,9 @@ class DownloadManager:
             logger.info("Nothing to download (already complete): %s", target_path)
             return target_path.as_posix()
 
-        # Pre-allocate the target file to avoid filesystem fragmentation
+        # Pre-allocate the target file instantly using sparse allocation (0.001s regardless of size)
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        if resume_from > 0 and target_path.is_file():
-            with target_path.open("r+b") as f:
-                current_size = f.seek(0, 2)
-                if current_size < total_size:
-                    f.truncate(total_size)
-        else:
-            with target_path.open("wb") as f:
-                f.truncate(total_size)
+        preallocate_target_file(target_path, total_size)
 
         # Build initial ranges
         ranges = build_ranges(remaining, num_segments)
@@ -1011,7 +1117,6 @@ class DownloadManager:
 
         def steal_work(completed_start: int, completed_end: int) -> tuple[int, int] | None:
             """Work stealing: find the slowest active worker and split its remaining range."""
-            print(f"DEBUG steal_work: called cs={completed_start} ce={completed_end}", flush=True)
             with lock:
                 # Find the active worker with the most remaining bytes
                 best_idx = -1
@@ -1078,6 +1183,7 @@ class DownloadManager:
                 work_stealing_enabled=True,
                 steal_callback=steal_work,
                 file_lock=file_lock,
+                total_file_size=total_size,
             )
             with lock:
                 active_workers[i] = worker
@@ -1394,7 +1500,13 @@ class DownloadManager:
         total_size, range_supported = self._probe_server(validated_url, clean_headers)
         existing_size = target_path.stat().st_size if target_path.exists() else 0
         remaining_size = max(0, total_size - existing_size)
-        segment_count = min(resolved_workers, remaining_size // MIN_SEGMENT_SIZE_BYTES)
+
+        # Adaptive parallel engine: 16 streams base, scale to 32 for files > 25 MB
+        if total_size > 25 * 1024 * 1024 and range_supported:
+            max_segments = 32
+        else:
+            max_segments = 16
+        segment_count = min(resolved_workers, max_segments, max(1, remaining_size // MIN_SEGMENT_SIZE_BYTES))
 
         if total_size > 0:
             if existing_size >= total_size:

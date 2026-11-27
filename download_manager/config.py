@@ -33,24 +33,27 @@ DEFAULT_DOWNLOAD_DIRECTORY = Path(
 DEFAULT_QUEUE_PATH = Path(
     os.environ.get("DOWNLOAD_MANAGER_QUEUE_PATH", Path.home() / ".download_manager" / "queue.json")
 )
+
+# Hyper-speed engine defaults
 DEFAULT_WORKERS = int(os.environ.get("DOWNLOAD_MANAGER_WORKERS", "32"))
 DEFAULT_MAX_WORKERS = int(os.environ.get("DOWNLOAD_MANAGER_MAX_WORKERS", "32"))
 DEFAULT_TIMEOUT = int(os.environ.get("DOWNLOAD_MANAGER_TIMEOUT", "120"))
+# 1 MB chunk size for maximum throughput (aligned reads/writes)
 DEFAULT_CHUNK_SIZE = int(os.environ.get("DOWNLOAD_MANAGER_CHUNK_SIZE", str(1024 * 1024)))
 DEFAULT_CONCAT_BUFFER = int(os.environ.get("DOWNLOAD_MANAGER_CONCAT_BUFFER", str(4 * 1024 * 1024)))
 DEFAULT_MAX_DOWNLOAD_SPEED = max(0, int(os.environ.get("DOWNLOAD_MANAGER_MAX_SPEED", "0")))
 
-# yt-dlp accelerated fragment download settings
+# yt-dlp accelerated fragment download settings (ultra-fast)
 DEFAULT_YT_DLP_CONCURRENT_FRAGMENTS = int(
-    os.environ.get("DOWNLOAD_MANAGER_YTDLP_CONCURRENT_FRAGMENTS", "16")
+    os.environ.get("DOWNLOAD_MANAGER_YTDLP_CONCURRENT_FRAGMENTS", "24")
 )
 DEFAULT_YT_DLP_BUFFER_SIZE = int(
-    os.environ.get("DOWNLOAD_MANAGER_YTDLP_BUFFER_SIZE", str(256 * 1024))
+    os.environ.get("DOWNLOAD_MANAGER_YTDLP_BUFFER_SIZE", str(1024 * 1024))
 )
 DEFAULT_YT_DLP_HTTP_CHUNK_SIZE = int(
-    os.environ.get("DOWNLOAD_MANAGER_YTDLP_HTTP_CHUNK_SIZE", str(10 * 1024 * 1024))
+    os.environ.get("DOWNLOAD_MANAGER_YTDLP_HTTP_CHUNK_SIZE", str(16 * 1024 * 1024))
 )
-DEFAULT_YT_DLP_RETRIES = int(os.environ.get("DOWNLOAD_MANAGER_YTDLP_RETRIES", "20"))
+DEFAULT_YT_DLP_RETRIES = int(os.environ.get("DOWNLOAD_MANAGER_YTDLP_RETRIES", "10"))
 
 DEFAULT_AUTO_START = os.environ.get("DOWNLOAD_MANAGER_AUTO_START", "0") == "1"
 DEFAULT_WATERMARK_REMOVAL = os.environ.get("DOWNLOAD_MANAGER_WATERMARK_REMOVAL", "0") == "1"
@@ -72,7 +75,7 @@ DEFAULT_COOKIE_JAR_PATH = Path(
     )
 )
 DEFAULT_CHECKSUM_ALGORITHM = os.environ.get("DOWNLOAD_MANAGER_CHECKSUM", "sha256")
-DEFAULT_DUPLICATE_DETECTION = os.environ.get("DOWNLOAD_MANAGER_DUPLICATE_DETECTION", "1") == "1"
+DEFAULT_DUPLICATE_DETECTION = os.environ.get("DOWNLOAD_MANAGER_DUPLICATE_DETECTATION", "1") == "1"
 DEFAULT_BANDWIDTH_SCHEDULE = os.environ.get("DOWNLOAD_MANAGER_BANDWIDTH_SCHEDULE", "")
 DEFAULT_WEBHOOK_URL = os.environ.get("DOWNLOAD_MANAGER_WEBHOOK", "")
 DEFAULT_RATE_LIMIT_DOMAINS = os.environ.get("DOWNLOAD_MANAGER_RATE_LIMIT_DOMAINS", "")

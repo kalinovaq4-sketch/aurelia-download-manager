@@ -30,7 +30,7 @@ class DownloadWorkerTests(unittest.TestCase):
     def test_default_stream_chunk_is_256_kib(self):
         worker = DownloadWorker("https://example.com/file.bin", 0, 0, "segment.bin")
 
-        self.assertEqual(worker.chunk_size, 256 * 1024)
+        self.assertEqual(worker.chunk_size, 1024 * 1024)
 
     def test_downloads_byte_range_to_segment_file(self):
         with tempfile.TemporaryDirectory() as directory:

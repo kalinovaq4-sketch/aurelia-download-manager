@@ -3,6 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+try:
+    import shiboken6
+except ImportError:  # pragma: no cover - shiboken6 is always present with PySide6
+    shiboken6 = None
+
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from download_manager.converter import conversion_profiles, suggest_profiles
@@ -94,7 +99,12 @@ class ConverterViewModel(BaseViewModel):
 
         # Use QTimer to simulate async for now
         # In production, use QThreadPool or asyncio
-        QTimer.singleShot(100, lambda: self._execute_conversion(task, audio_bitrate))
+        QTimer.singleShot(
+            100,
+            lambda: self._execute_conversion(task, audio_bitrate)
+            if (shiboken6.isValid(self) if shiboken6 else True)
+            else None,
+        )
 
     def _execute_conversion(self, task: ConversionTask, audio_bitrate: str) -> None:
         import threading
