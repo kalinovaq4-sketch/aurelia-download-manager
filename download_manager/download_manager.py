@@ -707,13 +707,16 @@ class DownloadManager:
                 if cancel_event is not None and cancel_event.is_set():
                     raise InterruptedError("Download cancelled")
                 # We don't forward progress during info extraction
+
             info_options["progress_hooks"] = [info_progress_hook]
         if cancel_event is not None:
             info_options["progress_hooks"] = info_options.get("progress_hooks", [])
             info_options["progress_hooks"].append(
-                lambda _payload: (_ for _ in ()).throw(InterruptedError("Download cancelled"))
-                if cancel_event.is_set()
-                else None
+                lambda _payload: (
+                    (_ for _ in ()).throw(InterruptedError("Download cancelled"))
+                    if cancel_event.is_set()
+                    else None
+                )
             )
         if ffmpeg_path:
             info_options["ffmpeg_location"] = ffmpeg_path
@@ -760,19 +763,26 @@ class DownloadManager:
                     num_segments,
                     progress_callback=direct_progress,
                     cancel_event=cancel_event,
-                    bandwidth_limiter=BandwidthLimiter(self.max_download_speed) if self.max_download_speed > 0 else None,
+                    bandwidth_limiter=BandwidthLimiter(self.max_download_speed)
+                    if self.max_download_speed > 0
+                    else None,
                     request_headers=request_headers,
                 )
 
                 # Post-process if needed (convert to MP3, etc.)
-                if apply_profile := (convert_profile is not None or Path(result_path).suffix.lower() in VIDEO_EXTENSIONS):
+                if apply_profile := (
+                    convert_profile is not None
+                    or Path(result_path).suffix.lower() in VIDEO_EXTENSIONS
+                ):
                     result_path = _finalize_media_output(
                         Path(result_path), convert_profile, convert_quality, cancel_event
                     )
                 self._maybe_remove_watermark(result_path)
                 return result_path
 
-            logger.warning("Direct URL not range-supported or no size, falling back to yt-dlp: %s", url)
+            logger.warning(
+                "Direct URL not range-supported or no size, falling back to yt-dlp: %s", url
+            )
 
         # Phase 3: Fallback to standard yt-dlp download with optimized settings
         logger.info("Falling back to yt-dlp download: %s", url)
@@ -1506,7 +1516,9 @@ class DownloadManager:
             max_segments = 32
         else:
             max_segments = 16
-        segment_count = min(resolved_workers, max_segments, max(1, remaining_size // MIN_SEGMENT_SIZE_BYTES))
+        segment_count = min(
+            resolved_workers, max_segments, max(1, remaining_size // MIN_SEGMENT_SIZE_BYTES)
+        )
 
         if total_size > 0:
             if existing_size >= total_size:

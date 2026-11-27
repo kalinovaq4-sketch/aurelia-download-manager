@@ -1452,7 +1452,14 @@ class DownloadWindow(QMainWindow):
         self.showNormal()
         self.activateWindow()
         _safe_raise(self)
-        QTimer.singleShot(0, lambda: self.show_pending_first_run_tour() if (shiboken6.isValid(self) if shiboken6 else True) else None)
+        QTimer.singleShot(
+            0,
+            lambda: (
+                self.show_pending_first_run_tour()
+                if (shiboken6.isValid(self) if shiboken6 else True)
+                else None
+            ),
+        )
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         self._pending_size = (event.size().width(), event.size().height())
@@ -4250,7 +4257,14 @@ def launch_app() -> None:
         _safe_raise(window)
         if splash is not None:
             splash.finish(window)
-        QTimer.singleShot(0, lambda: window.show_pending_first_run_tour() if (shiboken6.isValid(window) if shiboken6 else True) else None)  # noqa: F821
+        QTimer.singleShot(
+            0,
+            lambda: (
+                window.show_pending_first_run_tour()
+                if (shiboken6.isValid(window) if shiboken6 else True)
+                else None
+            ),
+        )  # noqa: F821
 
     def prepare_for_shutdown() -> None:
         for managed_window in window_holder:

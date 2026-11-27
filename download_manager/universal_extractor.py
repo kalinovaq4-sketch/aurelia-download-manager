@@ -356,7 +356,11 @@ def download_fragments_parallel(
                 headers={
                     "User-Agent": clean_headers.get("user-agent", "AureliaDownloadManager/1.0"),
                     "Accept-Encoding": "identity",
-                    **({"Referer": clean_headers["referer"]} if clean_headers.get("referer") else {}),
+                    **(
+                        {"Referer": clean_headers["referer"]}
+                        if clean_headers.get("referer")
+                        else {}
+                    ),
                     **({"Origin": clean_headers["origin"]} if clean_headers.get("origin") else {}),
                 },
             )
@@ -391,8 +395,7 @@ def download_fragments_parallel(
     # Execute parallel downloads
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = [
-            executor.submit(download_fragment, url, i)
-            for i, url in enumerate(fragment_urls)
+            executor.submit(download_fragment, url, i) for i, url in enumerate(fragment_urls)
         ]
 
         for future in as_completed(futures):
@@ -404,7 +407,11 @@ def download_fragments_parallel(
     if failed:
         return False
 
-    logger.info("Ultra-fast fragment download complete: %d fragments, %d bytes", completed_count, total_downloaded)
+    logger.info(
+        "Ultra-fast fragment download complete: %d fragments, %d bytes",
+        completed_count,
+        total_downloaded,
+    )
     return True
 
 

@@ -101,9 +101,11 @@ class ConverterViewModel(BaseViewModel):
         # In production, use QThreadPool or asyncio
         QTimer.singleShot(
             100,
-            lambda: self._execute_conversion(task, audio_bitrate)
-            if (shiboken6.isValid(self) if shiboken6 else True)
-            else None,
+            lambda: (
+                self._execute_conversion(task, audio_bitrate)
+                if (shiboken6.isValid(self) if shiboken6 else True)
+                else None
+            ),
         )
 
     def _execute_conversion(self, task: ConversionTask, audio_bitrate: str) -> None:

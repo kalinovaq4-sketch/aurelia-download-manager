@@ -113,12 +113,18 @@ def _paint_wordmark(painter: QPainter, width: int, y: int, size: int) -> None:
 
 
 def _paint_emblem(
-    painter: QPainter, center_x: float, center_y: float, size: float,
-    badge_top: QColor, badge_bottom: QColor,
+    painter: QPainter,
+    center_x: float,
+    center_y: float,
+    size: float,
+    badge_top: QColor,
+    badge_bottom: QColor,
 ) -> None:
     """Draw an Azure rounded badge with a white download-arrow glyph."""
     half = size / 2.0
-    gradient = QLinearGradient(QPointF(center_x - half, center_y - half), QPointF(center_x + half, center_y + half))
+    gradient = QLinearGradient(
+        QPointF(center_x - half, center_y - half), QPointF(center_x + half, center_y + half)
+    )
     gradient.setColorAt(0.0, badge_bottom)
     gradient.setColorAt(1.0, badge_top)
     painter.setBrush(QBrush(gradient))
@@ -134,7 +140,8 @@ def _paint_emblem(
     stem_bottom = center_y + size * 0.02
     painter.drawRoundedRect(
         QRectF(center_x - stem_w / 2, stem_top, stem_w, stem_bottom - stem_top),
-        stem_w / 2, stem_w / 2,
+        stem_w / 2,
+        stem_w / 2,
     )
     head = QPolygonF(
         [
