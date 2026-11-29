@@ -1,4 +1,4 @@
-# MIT License
+#Apache License
 #
 # Copyright (c) 2025 AditSoft Technologies Ltd.
 #
