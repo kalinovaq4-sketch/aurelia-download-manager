@@ -22,7 +22,7 @@ class SettingsViewModel(BaseViewModel):
         self._config = config_manager
         self._download_dir = self._get_download_directory()
         self._language = config_manager.get("appearance.language", "en")
-        self._theme = config_manager.get("appearance.theme", "dark")
+        self._theme = config_manager.get("appearance.theme", "light")
         self._workers = config_manager.get("download.workers", 16)
         self._chunk_size = config_manager.get("download.chunk_size", 262144)
         self._max_speed = config_manager.get("download.max_speed", 0)

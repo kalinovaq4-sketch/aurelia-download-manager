@@ -426,14 +426,14 @@ class DownloadWorker(threading.Thread):
         req = request.Request(self.url, headers=headers)
         # Use persistent session if available
         if self.session is not None:
-            opener = self.session
+            opener: Any = self.session
         else:
             # For testing: use module-level urlopen which can be patched
             class _UrlopenWrapper:
-                def open(self, req, timeout):
+                def open(self, req: Any, timeout: Any) -> Any:
                     return request.urlopen(req, timeout=timeout)
 
-            opener = _UrlopenWrapper()
+            opener: Any = _UrlopenWrapper()
 
         try:
             with opener.open(req, timeout=self.timeout) as response:
@@ -441,14 +441,14 @@ class DownloadWorker(threading.Thread):
                 if not supports_range(resp_headers):
                     # Fallback to full download without range
                     if self.session is not None:
-                        opener2 = self.session
+                        opener2: Any = self.session
                     else:
 
                         class _UrlopenWrapper2:
-                            def open(self, req, timeout):
+                            def open(self, req: Any, timeout: Any = None) -> Any:
                                 return request.urlopen(req, timeout=timeout)
 
-                        opener2 = _UrlopenWrapper2()
+                        opener2: Any = _UrlopenWrapper2()
                     with opener2.open(
                         request.Request(
                             self.url, headers={"User-Agent": "AureliaDownloadManager/1.0"}

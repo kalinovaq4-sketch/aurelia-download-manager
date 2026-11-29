@@ -602,7 +602,7 @@ def deduplicate_video_formats(
         vcodec = str(entry.get("vcodec") or "none")
         acodec = str(entry.get("acodec") or "none")
         has_video = vcodec != "none"
-        height_value = entry["_height_value"]
+        height_value = cast(int | None, entry["_height_value"])
         ext = str(entry.get("ext") or "").lower()
         video_size = _estimate_size(entry, duration)
         combined_size = video_size + (best_audio_size if (has_video and acodec == "none") else 0)
@@ -613,7 +613,7 @@ def deduplicate_video_formats(
 
         needs_audio = has_video and acodec == "none"
 
-        label_parts = [_format_codec_label(vcodec), "•", _tier_label(cast(int, height_value or 0))]
+        label_parts = [_format_codec_label(vcodec), "•", _tier_label(height_value or 0)]
         if combined_size > 0:
             from .progress import format_bytes
 
@@ -886,7 +886,7 @@ def _fetch_text(url: str, timeout: float) -> str:
     )
     with urlrequest.urlopen(req, timeout=timeout) as response:
         raw = response.read(2_000_000)
-    return raw.decode("utf-8", "replace")
+    return raw.decode("utf-8", "replace")  # type: ignore[no-any-return]
 
 
 def _normalise_asset_url(href: str, base_url: str) -> str:

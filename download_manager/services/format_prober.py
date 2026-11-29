@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, cast
 
 from ..protocols import FormatProbeResult, FormatProberProtocol
 
@@ -13,4 +13,4 @@ class FormatProber(FormatProberProtocol):
         self._extractor = media_extractor
 
     async def probe(self, url: str) -> FormatProbeResult:
-        return await self._extractor.probe_formats(url)
+        return cast(FormatProbeResult, await self._extractor.probe_formats(url))

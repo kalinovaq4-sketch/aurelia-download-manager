@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import Any
 
 from PySide6.QtCore import QObject, QThreadPool
 from PySide6.QtWidgets import QMessageBox
@@ -34,16 +34,13 @@ from PySide6.QtWidgets import QMessageBox
 from download_manager.__version__ import __version__
 from download_manager.i18n import tr
 
-if TYPE_CHECKING:
-    from download_manager.ui.main_window import DownloadWindow
-
 logger = logging.getLogger(__name__)
 
 
 class UpdateCoordinator(QObject):
     """Runs update checks and installs off the GUI thread."""
 
-    def __init__(self, window: DownloadWindow) -> None:
+    def __init__(self, window: Any) -> None:
         super().__init__(window)
         self._window = window
 

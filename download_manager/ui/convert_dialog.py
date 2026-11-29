@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
+from typing import cast
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
@@ -76,15 +77,19 @@ class ConversionWorker(QThread):
 
     def run(self) -> None:
         try:
+            result: Path
             if str(self._profile).startswith("."):
                 from download_manager.universal_converter import convert_file
 
                 target = self._source.with_name(f"{self._source.stem} (converted){self._profile}")
-                result = convert_file(
-                    self._source,
-                    target,
-                    progress_callback=self.progressed.emit,
-                    cancel_event=self._cancel_event,
+                result = cast(
+                    Path,
+                    convert_file(
+                        self._source,
+                        target,
+                        progress_callback=self.progressed.emit,
+                        cancel_event=self._cancel_event,
+                    ),
                 )
             else:
                 converter = MediaConverter()
@@ -238,7 +243,7 @@ class ConvertDialog(QDialog):
         """
         key = self.profile_combo.currentData()
         if not key or str(key).startswith("."):
-            options = ()
+            options: tuple[str, ...] = ()
         else:
             options = get_profile(str(key)).bitrate_options
         self.quality_combo.blockSignals(True)

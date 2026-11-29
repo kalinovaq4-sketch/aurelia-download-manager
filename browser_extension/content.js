@@ -437,12 +437,15 @@
     const video = formats.filter((f) => f.has_video);
     const audio = formats.filter((f) => !f.has_video);
 
-    name.textContent = data.title || target.title || document.title || "Media";
+    const nameEl = dropdown.querySelector(".aurelia-info-name");
+    if (nameEl) {
+      nameEl.textContent = data.title || target.title || document.title || "Media";
+    }
 
-    const sizeEl = document.getElementById("aurelia-info-size");
+    const sizeEl = dropdown.querySelector("#aurelia-info-size");
     if (sizeEl) sizeEl.textContent = "Size: —";
 
-    const typeEl = document.getElementById("aurelia-info-type");
+    const typeEl = dropdown.querySelector("#aurelia-info-type");
     if (typeEl) typeEl.textContent = audio.length && !video.length ? "Audio only" : "Video";
 
     if (!formats.length) {

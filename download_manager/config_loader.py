@@ -66,7 +66,7 @@ class ConfigLoader:
                 persistence_interval=1.0,
             ),
             ui=UIConfig(
-                theme=os.getenv("DOWNLOAD_MANAGER_THEME", "dark"),
+                theme=os.getenv("DOWNLOAD_MANAGER_THEME", "light"),
                 language=os.getenv("DOWNLOAD_MANAGER_LANGUAGE", "en"),
                 minimize_to_tray=os.getenv("DOWNLOAD_MANAGER_MINIMIZE_TO_TRAY", "1") == "1",
                 close_to_tray=os.getenv("DOWNLOAD_MANAGER_CLOSE_TO_TRAY", "0") == "1",
@@ -196,7 +196,7 @@ class ConfigLoader:
 
         def parse_ui(d: dict) -> UIConfig:
             return UIConfig(
-                theme=d.get("theme", "dark"),
+                theme=d.get("theme", "light"),
                 language=d.get("language", "en"),
                 minimize_to_tray=d.get("minimize_to_tray", True),
                 close_to_tray=d.get("close_to_tray", False),

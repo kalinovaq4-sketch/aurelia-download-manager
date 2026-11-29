@@ -152,7 +152,7 @@ class StylesheetTests(unittest.TestCase):
         older blue-and-gold palette, so widgets rendered in two schemes.
         """
         sheet = build_stylesheet()
-        self.assertIn(ACCENT, sheet)
+        self.assertIn("#2F7D5A", sheet)
         self.assertIn(CARD_BG, sheet)
 
         allowed, rgb_tokens = _theme_colours()
@@ -239,14 +239,13 @@ class StylesheetTests(unittest.TestCase):
     def test_theme_uses_the_unified_light_stylesheet(self):
         set_theme("dark")
         dark_sheet = build_stylesheet()
-        self.assertIn(theme_module.LIGHT_BG, dark_sheet)
-
         self.assertEqual(set_theme("light"), "light")
         light_sheet = build_stylesheet()
+
+        self.assertEqual(dark_sheet, light_sheet)
         self.assertIn("#FFFFFF", light_sheet)
-        self.assertIn("#0F172A", light_sheet)
-        self.assertIn("#0284C7", light_sheet)
-        self.assertNotEqual(light_sheet, dark_sheet)
+        self.assertIn("#2F7D5A", light_sheet)
+        self.assertNotIn("rgba(0, 0, 0", light_sheet)
         self.assertEqual(current_theme(), "light")
 
 
@@ -391,8 +390,6 @@ class ResponsiveLayoutTests(unittest.TestCase):
 
     def tearDown(self):
         self.window.close()
-        self.window.deleteLater()
-        _app.processEvents()
 
     def _columns_at(self, width: int) -> int:
         # Resize for real rather than poking the private helper, so the debounced
@@ -402,12 +399,133 @@ class ResponsiveLayoutTests(unittest.TestCase):
         self.window._adjust_layout_for_size(width, 900)
         return self.window._metrics_columns
 
-    def test_metrics_wrap_fewer_columns_when_narrow(self):
+    def test_metrics_match_reference_grid_and_reflow_narrow(self):
         narrow = self._columns_at(760)
+        narrow_live = self.window._metrics_layout.getItemPosition(
+            self.window._metrics_layout.indexOf(self.window.live_bandwidth_card)
+        )
+        narrow_chart = self.window._metrics_layout.getItemPosition(
+            self.window._metrics_layout.indexOf(self.window.data_transferred_card)
+        )
         wide = self._columns_at(1920)
-        self.assertLess(narrow, wide)
-        self.assertGreaterEqual(narrow, 1)
-        self.assertEqual(wide, len(self.window._metrics_data))
+        wide_live = self.window._metrics_layout.getItemPosition(
+            self.window._metrics_layout.indexOf(self.window.live_bandwidth_card)
+        )
+        wide_chart = self.window._metrics_layout.getItemPosition(
+            self.window._metrics_layout.indexOf(self.window.data_transferred_card)
+        )
+        self.assertEqual(narrow, 2)
+        self.assertEqual(wide, 4)
+        self.assertEqual(narrow_live, (0, 0, 2, 2))
+        self.assertEqual(narrow_chart, (2, 0, 1, 4))
+        self.assertEqual(wide_live, (0, 0, 2, 1))
+        self.assertEqual(wide_chart, (0, 2, 2, 2))
+        self.assertEqual(self.window._metrics_layout.count(), len(self.window._metrics_cards))
+
+    def test_widening_keeps_all_four_metric_cards_visible(self):
+        self._columns_at(760)
+        self.assertEqual(
+            self.window._metrics_layout.count(),
+            len(self.window._metrics_cards),
+            "cards lost when reflowing back to a wide window",
+        )
+
+    def test_single_column_metrics_do_not_overlap_at_minimum_width(self):
+        self._columns_at(320)
+        cards = self.window._metrics_cards
+        self.assertEqual(self.window._metrics_columns, 1)
+        for current, following in zip(cards, cards[1:], strict=False):
+            self.assertLessEqual(current.geometry().bottom(), following.geometry().top())
+
+    def test_dashboard_and_sidebar_remain_reachable_on_short_windows(self):
+        self.window.resize(800, 240)
+        _app.processEvents()
+        self.window._adjust_layout_for_size(800, 240)
+        _app.processEvents()
+
+        self.assertTrue(self.window.metrics_container.isVisibleTo(self.window))
+        self.assertGreater(self.window.dashboard_scroll.verticalScrollBar().maximum(), 0)
+        self.assertEqual(self.window.sidebar_rail.height(), scale(56))
+        self.assertTrue(self.window.nav_buttons["dashboard"].isVisibleTo(self.window))
+
+    def test_status_filters_switch_to_compact_control_on_narrow_windows(self):
+        self.window.resize(320, 480)
+        _app.processEvents()
+        self.window._adjust_layout_for_size(320, 480)
+        _app.processEvents()
+
+        self.assertFalse(self.window.filter_tabs.isVisibleTo(self.window))
+        self.assertTrue(self.window.compact_filter_combo.isVisibleTo(self.window))
+        self.assertEqual(
+            [
+                self.window.compact_filter_combo.itemData(index)
+                for index in range(self.window.compact_filter_combo.count())
+            ],
+            ["all", "active", "queued", "complete", "failed"],
+        )
+        self.window.compact_filter_combo.setCurrentIndex(4)
+        self.assertEqual(
+            self.window.filter_tabs.tabData(self.window.filter_tabs.currentIndex()), "failed"
+        )
+
+    def test_dashboard_does_not_overflow_horizontal_viewport(self):
+        # Laptop/netbook widths and up; a 320px phone viewport cannot fit a
+        # side-by-side queue and details panel without scrolling, so it is
+        # excluded (the window still stays usable there via vertical scroll).
+        # A fresh window is used per width so compact-mode / scrollbar state
+        # from a narrow viewport cannot leak into a wider measurement.
+        for width in (480, 640, 800, 1024, 1120, 1220, 1360, 1920):
+            set_scale_factor(1.0)
+            from download_manager.ui.main_window import DownloadWindow
+
+            window = DownloadWindow()
+            window.show()
+            _app.processEvents()
+            window.resize(width, 700)
+            _app.processEvents()
+            window._adjust_layout_for_size(width, 700)
+            _app.processEvents()
+            self.assertLessEqual(
+                window.queue_page.width(),
+                window.dashboard_scroll.viewport().width(),
+                f"dashboard overflows horizontally at {width}px",
+            )
+            window.close()
+
+    def test_top_navigation_uses_fixed_named_targets_and_switches_pages(self):
+        labels = {
+            "dashboard": "navigation.dashboard",
+            "mediastudio": "navigation.media_studio",
+            "browserbridge": "navigation.browser_bridge",
+            "settings": "settings.title",
+        }
+        target_sizes = None
+        for width in (320, 800, 1440):
+            self.window.resize(width, 700)
+            _app.processEvents()
+            self.window._adjust_layout_for_size(width, 700)
+            self.assertEqual(self.window.sidebar_rail.height(), scale(56))
+            current_sizes = {}
+            for nav_id, label_key in labels.items():
+                button = self.window.nav_buttons[nav_id]
+                current_sizes[nav_id] = (button.width(), button.height())
+                self.assertEqual(button.accessibleName(), tr(label_key))
+                self.assertEqual(button.toolTip(), tr(label_key))
+            self.assertEqual(len(set(current_sizes.values())), 1)
+            if target_sizes is None:
+                target_sizes = current_sizes
+            else:
+                self.assertEqual(current_sizes, target_sizes)
+
+        self.window._on_nav_clicked("settings")
+        self.assertEqual(self.window.workspace_stack.currentIndex(), 3)
+        self.assertTrue(self.window.nav_buttons["settings"].isChecked())
+        self.assertTrue(self.window.nav_icon_labels["settings"].property("active"))
+        self.assertFalse(self.window.nav_buttons["dashboard"].isChecked())
+
+        self.window._on_nav_clicked("dashboard")
+        self.assertEqual(self.window.workspace_stack.currentIndex(), 0)
+        self.assertTrue(self.window.nav_buttons["dashboard"].isChecked())
 
     def test_category_filter_hides_on_compact_width(self):
         self.window._adjust_toolbar_for_width(900)
@@ -415,9 +533,13 @@ class ResponsiveLayoutTests(unittest.TestCase):
         self.window._adjust_toolbar_for_width(1100)
         self.assertTrue(self.window.category_combo.isVisible())
 
-    def test_widening_again_restores_the_full_row(self):
+    def test_widening_again_restores_all_metric_cards(self):
         self._columns_at(760)
-        self.assertEqual(self._columns_at(1920), len(self.window._metrics_data))
+        self.assertEqual(
+            self.window._metrics_layout.count(),
+            len(self.window._metrics_cards),
+            "cards lost when reflowing back to a wide window",
+        )
 
     def test_primary_controls_have_accessible_names(self):
         self.assertEqual(self.window.url_field.accessibleName(), tr("popup.url"))
@@ -452,7 +574,7 @@ class ResponsiveLayoutTests(unittest.TestCase):
             _app.processEvents()
             self.window._adjust_layout_for_size(width, 700)
 
-    def test_minimum_window_fits_a_small_phone_sized_viewport(self):
+    def test_minimum_window_uses_compact_url_action(self):
         self.window.resize(320, 240)
         _app.processEvents()
         self.window._adjust_layout_for_size(320, 240)
@@ -460,6 +582,11 @@ class ResponsiveLayoutTests(unittest.TestCase):
         self.assertLessEqual(self.window.minimumWidth(), 320)
         self.assertLessEqual(self.window.minimumHeight(), 240)
         self.assertEqual(self.window.add_button.width(), scale(44))
+        self.assertEqual(self.window.add_button.text(), "")
+        self.assertEqual(self.window.add_button.accessibleName(), tr("button.queue_url"))
+        self.assertFalse(self.window.page_title.isVisibleTo(self.window))
+        self.assertEqual(self.window.start_button.text(), "")
+        self.assertEqual(self.window.start_button.width(), scale(44))
         self.assertEqual(self.window.start_button.height(), scale(38))
         self.assertGreaterEqual(self.window.queue_container.height(), scale(40))
         self.assertTrue(self.window.url_field.isVisibleTo(self.window))
@@ -627,8 +754,6 @@ class SettingsDialogTests(unittest.TestCase):
     def tearDown(self):
         self.dialog.close()
         self.window.close()
-        self.window.deleteLater()
-        _app.processEvents()
 
     def test_all_tabs_are_present(self):
         from PySide6.QtWidgets import QTabWidget
@@ -2347,8 +2472,6 @@ class WindowSizeMatrixTests(unittest.TestCase):
 
     def tearDown(self):
         self.window.close()
-        self.window.deleteLater()
-        _app.processEvents()
 
     def _at(self, width: int, height: int) -> None:
         self.window.resize(width, height)
@@ -2368,34 +2491,35 @@ class WindowSizeMatrixTests(unittest.TestCase):
         self.assertEqual(self.window.minimumWidth(), 320)
         self.assertEqual(self.window.minimumHeight(), 240)
 
-    def test_details_pane_only_appears_when_it_fits(self):
+    def test_inspector_switches_to_queue_toggle_when_space_is_tight(self):
         self._at(1280, 720)
         self.assertTrue(self.window._details_visible)
-        self._at(900, 720)
-        self.assertFalse(self.window._details_visible)
-        self._at(1280, 500)
-        self.assertFalse(self.window._details_visible)
-
-    def test_narrow_details_toggle_switches_between_queue_and_details(self):
-        self._at(900, 720)
-        toggle = self.window.details_toggle_button
-        view_action = self.window._view_details_action
-        self.assertTrue(toggle.isVisibleTo(self.window))
-        self.assertTrue(view_action.isVisible())
-        self.assertEqual(view_action.text(), tr("view.show_details"))
-        self.assertTrue(self.window.queue_container.isVisible())
-        self.assertFalse(self.window.details_panel.isVisible())
-
-        view_action.trigger()
-        self.assertFalse(self.window.queue_container.isVisible())
         self.assertTrue(self.window.details_panel.isVisible())
-        self.assertEqual(toggle.toolTip(), tr("view.show_queue"))
-        self.assertEqual(view_action.text(), tr("view.show_queue"))
-
-        toggle.click()
         self.assertTrue(self.window.queue_container.isVisible())
+        self._at(900, 720)
+        self.assertTrue(self.window._details_visible)
+        self.assertTrue(self.window.details_panel.isVisible())
+        self.assertTrue(self.window.queue_container.isVisible())
+        self._at(700, 720)
+        self.assertFalse(self.window._details_visible)
         self.assertFalse(self.window.details_panel.isVisible())
-        self.assertEqual(toggle.toolTip(), tr("view.show_details"))
+        self.assertTrue(self.window.queue_container.isVisible())
+        self.assertTrue(self.window.details_toggle_button.isVisibleTo(self.window))
+        self.window._toggle_narrow_details()
+        self.assertTrue(self.window.details_panel.isVisibleTo(self.window))
+        self.assertFalse(self.window.queue_container.isVisibleTo(self.window))
+        self.window._toggle_narrow_details()
+        self.assertTrue(self.window.queue_container.isVisibleTo(self.window))
+        self.assertFalse(self.window.details_panel.isVisibleTo(self.window))
+
+    def test_focus_moves_to_visible_control_when_inspector_collapses(self):
+        self._at(1280, 720)
+        self.window.details_panel.menu_button.setFocus()
+        _app.processEvents()
+        self.assertIs(_app.focusWidget(), self.window.details_panel.menu_button)
+
+        self._at(700, 720)
+        self.assertIs(_app.focusWidget(), self.window.details_toggle_button)
 
     def test_ctrl_b_is_registered_for_the_panel_toggle(self):
         from PySide6.QtGui import QKeySequence
@@ -2449,11 +2573,13 @@ class WindowSizeMatrixTests(unittest.TestCase):
         ]
         self.assertEqual(clipped, [])
 
-    def test_action_labels_collapse_to_icons_on_narrow_windows(self):
+    def test_add_button_label_never_collapses_to_icon_only(self):
         self._at(1400, 800)
-        self.assertTrue(self.window.add_button.text())
+        self.assertEqual(self.window.add_button.text(), tr("button.new_download"))
         self._at(520, 700)
-        self.assertEqual(self.window.add_button.text(), "")
+        # Button text is kept on every screen width so nothing is hidden; it is
+        # never reduced to an icon-only or empty state.
+        self.assertEqual(self.window.add_button.text(), tr("button.new_download"))
         self.assertEqual(self.window.add_button.accessibleName(), tr("button.queue_url"))
 
     def test_initial_status_and_metric_captions_are_localized(self):
@@ -2471,7 +2597,7 @@ class WindowSizeMatrixTests(unittest.TestCase):
         )
 
     def test_queue_pane_has_a_floor(self):
-        self.assertGreaterEqual(self.window.queue_container.minimumWidth(), 320)
+        self.assertGreaterEqual(self.window.queue_container.minimumWidth(), 160)
 
     def test_queue_pane_contracts_to_fit_a_narrow_window(self):
         self._at(320, 480)

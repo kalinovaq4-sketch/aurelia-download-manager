@@ -98,7 +98,7 @@ DEFAULT_CONFIG = {
         "auto_open_folder": False,
     },
     "appearance": {
-        "theme": "dark",
+        "theme": "light",
         "language": "en",
     },
     "webhooks": [],

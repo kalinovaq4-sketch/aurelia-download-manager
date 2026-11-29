@@ -188,14 +188,18 @@ class AdaptiveFormatTests(unittest.TestCase):
 
     def test_adaptive_streams_have_needs_audio_flag(self):
         """Adaptive video streams that win their tier should have needs_audio=True."""
-        choices = {c["format_id"]: c for c in build_format_choices(_fake_youtube_info_with_adaptive())}
+        choices = {
+            c["format_id"]: c for c in build_format_choices(_fake_youtube_info_with_adaptive())
+        }
         for fmt_id in ["398", "271", "135"]:
             self.assertTrue(choices[fmt_id]["needs_audio"], f"{fmt_id} should need audio")
             self.assertIn("+bestaudio", choices[fmt_id]["selector"])
 
     def test_progressive_streams_do_not_need_audio(self):
         """Progressive (combined) streams that win their tier should not need extra audio."""
-        choices = {c["format_id"]: c for c in build_format_choices(_fake_youtube_info_with_adaptive())}
+        choices = {
+            c["format_id"]: c for c in build_format_choices(_fake_youtube_info_with_adaptive())
+        }
         for fmt_id in ["22", "37", "18"]:
             self.assertFalse(choices[fmt_id]["needs_audio"], f"{fmt_id} should not need audio")
             self.assertNotIn("+bestaudio", choices[fmt_id]["selector"])
@@ -216,7 +220,9 @@ class AdaptiveFormatTests(unittest.TestCase):
 
     def test_3gp_at_240p_tier_is_kept_when_no_alternative(self):
         """3gp format at 240p is kept when no other format exists at that tier."""
-        choices = {c["format_id"]: c for c in build_format_choices(_fake_youtube_info_with_adaptive())}
+        choices = {
+            c["format_id"]: c for c in build_format_choices(_fake_youtube_info_with_adaptive())
+        }
         # 36 is 3gp at 240p - no other 240p format exists, so it wins by default
         self.assertIn("36", choices)
         self.assertEqual(choices["36"]["height"], 240)

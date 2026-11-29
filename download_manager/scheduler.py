@@ -57,7 +57,7 @@ class ScheduledDownload:
 
     def __post_init__(self) -> None:
         try:
-            import croniter
+            import croniter  # type: ignore[import-untyped]
         except ImportError as exc:
             raise RuntimeError(
                 "croniter package required for scheduled downloads. Install with: pip install croniter"
@@ -157,7 +157,7 @@ class SmartQueueManager:
 
     def _check_battery(self) -> None:
         try:
-            import psutil
+            import psutil  # type: ignore[import-untyped]
 
             battery = psutil.sensors_battery()
             if battery:

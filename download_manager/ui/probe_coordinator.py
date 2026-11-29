@@ -26,11 +26,11 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import Any, cast
 from urllib.parse import urlencode, urlsplit
 
 from PySide6.QtCore import QEasingCurve, QObject, QPropertyAnimation
-from PySide6.QtWidgets import QGraphicsBlurEffect, QGraphicsEffect
+from PySide6.QtWidgets import QDialog, QGraphicsBlurEffect, QGraphicsEffect
 
 from download_manager.categories import category_directory, category_for_url
 from download_manager.download_manager import DownloadManager
@@ -39,16 +39,13 @@ from download_manager.i18n import tr
 from download_manager.ui.format_dialog import FormatProbingDialog
 from download_manager.ui.theme import scale
 
-if TYPE_CHECKING:
-    from download_manager.ui.main_window import DownloadWindow
-
 logger = logging.getLogger(__name__)
 
 
 class ProbeCoordinator(QObject):
     """Coordinates metadata/format probes, playlist picking, and confirmation dialogs."""
 
-    def __init__(self, window: DownloadWindow) -> None:
+    def __init__(self, window: Any) -> None:
         super().__init__(window)
         self._window = window
 
@@ -255,24 +252,16 @@ class ProbeCoordinator(QObject):
 
         central = window.centralWidget()
         if central is not None:
-            effect = QGraphicsBlurEffect()
-            effect.setBlurRadius(0)
-            window._confirmation_blur_effect = effect
-            central.setGraphicsEffect(effect)
-            window._confirmation_blur_animation = QPropertyAnimation(effect, b"blurRadius", window)
-            window._confirmation_blur_animation.setDuration(160)
-            window._confirmation_blur_animation.setStartValue(0.0)
-            window._confirmation_blur_animation.setEndValue(float(scale(7)))
-            window._confirmation_blur_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-            window._confirmation_blur_animation.start()
+            window._confirmation_blur_effect = None
+            window._confirmation_blur_animation = None
         try:
-            accepted = dialog.exec() == confirmation_dialog_cls.DialogCode.Accepted
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
         finally:
             if window._confirmation_blur_animation is not None:
                 window._confirmation_blur_animation.stop()
                 window._confirmation_blur_animation = None
             if central is not None:
-                central.setGraphicsEffect(cast(QGraphicsEffect, None))
+                central.update()
             window._confirmation_blur_effect = None
         if not accepted:
             return
@@ -368,14 +357,16 @@ class ProbeCoordinator(QObject):
 
         if window._probe_dismissed or not formats:
             metadata = window._media_download_metadata(url, result, formats, "", "")
-            window._show_download_confirmation(url, window._probe_scheduled_at, metadata, "", "", "")
+            window._show_download_confirmation(
+                url, window._probe_scheduled_at, metadata, "", "", ""
+            )
             return
 
         has_video = any(
             bool(choice.get("has_video")) for choice in formats if isinstance(choice, dict)
         )
         dialog = picker_dialog_cls(title, formats, window, has_video=has_video)
-        if dialog.exec() == picker_dialog_cls.DialogCode.Accepted:
+        if dialog.exec() == QDialog.DialogCode.Accepted:
             media_format = dialog.selected_selector()
             convert_profile = dialog.selected_target()
             convert_quality = dialog.selected_quality()

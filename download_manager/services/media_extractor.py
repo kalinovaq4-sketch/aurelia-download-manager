@@ -20,16 +20,16 @@ class _YtdlpLoggerAdapter:
     def __init__(self, logger: logging.Logger):
         self._logger = logger
 
-    def debug(self, msg: str):
+    def debug(self, msg: str) -> None:
         self._logger.debug("yt-dlp: %s", msg)
 
-    def info(self, msg: str):
+    def info(self, msg: str) -> None:
         self._logger.info("yt-dlp: %s", msg)
 
-    def warning(self, msg: str):
+    def warning(self, msg: str) -> None:
         self._logger.warning("yt-dlp: %s", msg)
 
-    def error(self, msg: str):
+    def error(self, msg: str) -> None:
         self._logger.error("yt-dlp: %s", msg)
 
 
@@ -99,7 +99,7 @@ def build_format_choices(info: dict[str, Any]) -> list[FormatChoice]:
         ext = str(entry.get("ext") or "").lower()
         exact_size = entry.get("filesize")
         approximate_size = entry.get("filesize_approx")
-        size = exact_size or approximate_size
+        size = int(exact_size or approximate_size or 0)
         has_video = vcodec != "none"
 
         key = (ext, height_value, "avc1" if vcodec in {"h264", "avc1"} else vcodec)

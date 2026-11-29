@@ -29,6 +29,10 @@ class ConverterSmokeTest(unittest.TestCase):
         self.widget = MediaConverterWidget(output_dir=self.tmp)
         self.addCleanup(self.widget.deleteLater)
 
+    def tearDown(self) -> None:
+        # Process Qt events to ensure deleteLater completes before next test
+        _app.processEvents()
+
     def test_all_converter_buttons_exist_with_text(self) -> None:
         """Every QPushButton in the converter widget exists and has text."""
         from PySide6.QtWidgets import QPushButton
@@ -47,6 +51,33 @@ class ConverterSmokeTest(unittest.TestCase):
         self.widget.clear_batch_button.click()
         self.assertEqual(len(self.widget.sources), 0)
         self.assertEqual(self.widget.progress.value(), 0)
+
+    def test_media_studio_uses_reference_two_band_layout(self) -> None:
+        self.widget.resize(1408, 680)
+        self.widget.show()
+        _app.processEvents()
+
+        self.assertEqual(self.widget._top_row_layout.direction().name, "LeftToRight")
+        self.assertEqual(self.widget._bottom_row_layout.direction().name, "LeftToRight")
+        self.assertLess(self.widget.left_card.y(), self.widget.batch_card.y())
+        self.assertLess(self.widget.right_scroll.y(), self.widget.preset_card.y())
+
+        header = self.widget._batch_header_layout
+        self.assertEqual(
+            header.getItemPosition(header.indexOf(self.widget.batch_heading)), (0, 0, 1, 6)
+        )
+        self.assertEqual(
+            header.getItemPosition(header.indexOf(self.widget.batch_search)), (1, 5, 1, 1)
+        )
+
+    def test_queue_row_remove_action_removes_source(self) -> None:
+        self.widget.add_source(self.source)
+        row = self.widget._batch_item_widgets[self.source.resolve()]
+
+        row.remove_button.click()
+
+        self.assertEqual(self.widget.batch_list.count(), 0)
+        self.assertEqual(self.widget.sources, [])
 
     def test_category_pills_update_target_formats(self) -> None:
         """Clicking a category pill updates the target format combo."""
@@ -67,14 +98,23 @@ class ConverterSmokeTest(unittest.TestCase):
                 "download_manager.ffmpeg_tools.find_ffprobe",
                 return_value=None,
             ),
-            patch("download_manager.universal_converter.subprocess.Popen") as mock_popen,
-            patch("download_manager.universal_converter.subprocess.run") as mock_run,
+            patch("download_manager.converter.subprocess.Popen") as mock_popen,
+            patch("download_manager.converter.subprocess.run") as mock_run,
         ):
-            mock_run.return_value = MagicMock(returncode=0, stdout="10.0")
+            mock_run.return_value = MagicMock(returncode=0, stdout="10.0", stderr="")
 
             def _fake_popen(*args, **kwargs):
                 proc = MagicMock()
-                proc.stdout = iter([])
+
+                # Create an iterator that also has a close method
+                class MockStdout:
+                    def __iter__(self):
+                        return iter([])
+
+                    def close(self):
+                        pass
+
+                proc.stdout = MockStdout()
                 proc.returncode = 0
                 proc.wait.return_value = 0
                 # The output path is the last element of the command list

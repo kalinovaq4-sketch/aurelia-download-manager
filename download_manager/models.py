@@ -29,6 +29,7 @@ import math
 import os
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -130,6 +131,10 @@ class DownloadStatus:
     auto_start: bool = False
     category: str = ""
     cancel_event: threading.Event | None = field(default=None, repr=False, compare=False)
+    #: Stable unique identifier for this download item.
+    #: Used as a dictionary key instead of ``id()`` because CPython reuses
+    #: object ids after garbage collection.
+    uuid: str = field(default_factory=lambda: str(uuid.uuid4()))
 
     def ensure_cancel_event(self) -> threading.Event:
         """Return this item's cancel event, creating it on first use.
@@ -170,6 +175,7 @@ class DownloadStatus:
             "conversion_error": self.conversion_error,
             "auto_start": self.auto_start,
             "category": self.category,
+            "uuid": self.uuid,
         }
 
     @classmethod
@@ -213,6 +219,7 @@ class DownloadStatus:
             conversion_error=str(payload.get("conversion_error", "") or ""),
             auto_start=bool(payload.get("auto_start", False)),
             category=category,
+            uuid=str(payload.get("uuid", "")) or str(uuid.uuid4()),
         )
 
     @property
@@ -508,6 +515,16 @@ class DownloadQueue:
 
     def clear(self) -> None:
         self.items.clear()
+        self.save_to_file(self.storage_path)
+
+    def clear_completed(self) -> None:
+        """Remove every completed item from the queue."""
+        self.items = [item for item in self.items if not item.is_complete]
+        self.save_to_file(self.storage_path)
+
+    def remove_failed(self) -> None:
+        """Remove every failed item from the queue."""
+        self.items = [item for item in self.items if not item.error]
         self.save_to_file(self.storage_path)
 
     def pause_all(self) -> None:
@@ -819,7 +836,7 @@ class DownloadQueue:
                 try:
                     download_parameters = inspect.signature(manager.download).parameters
                 except (TypeError, ValueError):
-                    download_parameters = {}
+                    download_parameters = {}  # type: ignore[assignment]
                 if "apply_profile" in download_parameters:
                     download_kwargs["apply_profile"] = False
                 result = manager.download(status.url, **download_kwargs)
@@ -930,9 +947,13 @@ class DownloadQueue:
         concurrent_downloads = max(1, int(getattr(manager, "max_concurrent_downloads", 16)))
         logger.info(
             "Starting %d downloads with %d concurrent files (each using up to %d segment workers)",
-            len(active_items), concurrent_downloads, worker_limit
+            len(active_items),
+            concurrent_downloads,
+            worker_limit,
         )
-        with ThreadPoolExecutor(max_workers=min(len(active_items), concurrent_downloads)) as executor:
+        with ThreadPoolExecutor(
+            max_workers=min(len(active_items), concurrent_downloads)
+        ) as executor:
             results = list(executor.map(lambda item: run_item(item), active_items))
 
         for item in self.items:

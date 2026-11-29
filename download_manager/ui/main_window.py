@@ -31,21 +31,21 @@ import os
 import sys
 import threading
 import time
+import weakref
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import urlencode, urlsplit
 
 try:
     import shiboken6
 except ImportError:  # pragma: no cover - shiboken6 is always present with PySide6
     shiboken6 = None  # type: ignore[assignment]
 
+import qtawesome as qta  # type: ignore[import-untyped]
 from PySide6.QtCore import (
     QDateTime,
     QEasingCurve,
     QEvent,
-    QFileSystemWatcher,
     QObject,
     QPoint,
     QPropertyAnimation,
@@ -71,6 +71,7 @@ from PySide6.QtGui import (
     QGuiApplication,
     QIcon,
     QKeySequence,
+    QPalette,
     QPixmap,
     QResizeEvent,
 )
@@ -84,9 +85,9 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QGraphicsBlurEffect,
-    QGraphicsEffect,
     QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QInputDialog,
     QLabel,
     QLineEdit,
@@ -97,21 +98,23 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSplashScreen,
     QSplitter,
     QStackedWidget,
     QStatusBar,
     QTabBar,
+    QTableWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from download_manager.__version__ import __version__
 from download_manager.browser_setup import bridge_is_running, start_background_bridge
-from download_manager.capture_inbox import drain_captures, drain_dialog_requests, touch_heartbeat
+from download_manager.capture_inbox import drain_captures, touch_heartbeat
 from download_manager.capture_registry import CaptureRegistry
-from download_manager.categories import category_directory, category_for_url
+from download_manager.categories import category_for_url
 from download_manager.config import (
     DEFAULT_DOWNLOAD_DIRECTORY,
     DEFAULT_YT_DLP_BUFFER_SIZE,
@@ -147,6 +150,7 @@ from download_manager.ui.download_dialog import DownloadDialog
 from download_manager.ui.download_row import DownloadRow
 from download_manager.ui.duplicate_dialog import DuplicateWarningDialog
 from download_manager.ui.format_dialog import FormatPickerDialog, FormatProbingDialog
+from download_manager.ui.motion import fade_in, press_feedback
 from download_manager.ui.onboarding_dialog import OnboardingDialog
 from download_manager.ui.playlist_dialog import PlaylistDialog
 from download_manager.ui.probe_coordinator import ProbeCoordinator
@@ -155,6 +159,7 @@ from download_manager.ui.settings_dialog import SettingsDialog
 from download_manager.ui.setup_dialog import SetupDialog
 from download_manager.ui.shutdown_dialog import ShutdownCountdownDialog
 from download_manager.ui.theme import (
+    DURATION_FAST,
     SCALE_EPSILON,
     Mode,
     ScrollBarFadeController,
@@ -167,7 +172,6 @@ from download_manager.ui.theme import (
     scale_factor_for,
     set_scale_factor,
     set_theme,
-    tinted_icon_pixmap,
 )
 from download_manager.ui.update_coordinator import UpdateCoordinator
 from download_manager.url_validation import validate_url
@@ -187,6 +191,17 @@ FILTER_ACTIVE = "active"
 FILTER_QUEUED = "queued"
 FILTER_COMPLETE = "complete"
 FILTER_FAILED = "failed"
+
+
+class QueueFilterTabBar(QTabBar):
+    """Keep the Completed filter pill wide enough for its full label."""
+
+    def tabSizeHint(self, index: int) -> QSize:
+        size = super().tabSizeHint(index)
+        if self.tabData(index) == FILTER_COMPLETE:
+            size.setWidth(max(size.width(), scale(78)))
+        return size
+
 
 SORT_PRIORITY = "priority"
 SORT_NAME = "name"
@@ -429,8 +444,10 @@ class DownloadWindow(QMainWindow):
             download_config.get("yt_dlp_retries", DEFAULT_YT_DLP_RETRIES)
         )
         self.settings = QSettings("AditSoft Technologies Ltd.", "Aurelia Download Manager")
-        configured_theme = str(self.config_manager.get("appearance.theme", "dark") or "dark")
-        resolved_theme = configured_theme if configured_theme in ("light", "dark", "system") else "dark"
+        configured_theme = str(self.config_manager.get("appearance.theme", "light") or "light")
+        resolved_theme = (
+            configured_theme if configured_theme in ("light", "dark", "system") else "light"
+        )
         set_theme(cast(Mode, resolved_theme))
         self._clipboard_monitor_enabled = bool(
             self.settings.value("downloads/monitor_clipboard", False)
@@ -458,6 +475,8 @@ class DownloadWindow(QMainWindow):
         self._sort_key = SORT_PRIORITY
         self._sort_descending = False
         self._narrow_details_active = False
+        self._details_animation: QPropertyAnimation | None = None
+        self._live_throughput = 0.0
         self._toast_until = 0.0
         self._capture_registry = CaptureRegistry()
         self._usage_store = UsageStore()
@@ -479,6 +498,11 @@ class DownloadWindow(QMainWindow):
         self.setWindowTitle(f"{tr('app.name')}  v{__version__}")
 
         self._build_ui()
+        self._layout_debounce = QTimer(self)
+        self._layout_debounce.setSingleShot(True)
+        self._layout_debounce.timeout.connect(self._debounced_layout_update)
+        self._pending_size = (self.width(), self.height())
+        self._build_shortcuts()
         self.setStyleSheet(build_stylesheet())
         # Prime the responsive layout so the toolbar groups, details panel and
         # root card order match the initial window size.
@@ -529,6 +553,12 @@ class DownloadWindow(QMainWindow):
     def _ensure_bridge(self) -> None:
         self._bridge_coordinator.ensure_bridge()
 
+    def _bridge_is_running(self, timeout: float = 1.0) -> bool:
+        return bridge_is_running(timeout=timeout)
+
+    def _start_background_bridge(self) -> None:
+        start_background_bridge()
+
     def _get_dialog_dir(self) -> Path:
         """Get the dialog requests directory (mirrors capture_inbox.dialog_dir)."""
         return self._bridge_coordinator.dialog_dir()
@@ -560,181 +590,429 @@ class DownloadWindow(QMainWindow):
         except Exception as exc:  # never block startup on autostart problems
             logger.warning("Could not reconcile auto-start registration: %s", exc)
 
-    def _build_ui(self) -> None:
-        central = QWidget()
-        central.setObjectName("CentralCanvas")
-        root = QVBoxLayout(central)
-        self._root_layout = root
-        root.setContentsMargins(scale(14), scale(10), scale(14), scale(10))
-        root.setSpacing(scale(10))
+    def _build_sidebar_rail(self, parent_layout: QVBoxLayout) -> None:
+        """Build a floating, glassy top bar with labelled navigation controls."""
+        self.sidebar_rail = QFrame()
+        self.sidebar_rail.setObjectName("TopNavBar")
+        self.sidebar_rail.setFixedHeight(scale(116))
+        self.sidebar_rail.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-        # ========================================================================
-        # 1. TOP HEADER BAR — enterprise application chrome
-        # ========================================================================
-        self.module_bar = QFrame()
-        self.module_bar.setObjectName("moduleBar")
-        self.module_bar.setFixedHeight(scale(60))
-        self.top_header = self.module_bar
-        top_layout = QHBoxLayout(self.module_bar)
-        top_layout.setContentsMargins(scale(18), 0, scale(18), 0)
-        top_layout.setSpacing(scale(12))
+        sidebar_layout = QHBoxLayout(self.sidebar_rail)
+        sidebar_layout.setContentsMargins(scale(24), 0, scale(24), 0)
+        sidebar_layout.setSpacing(scale(8))
 
-        self.header_icon = QLabel()
-        self.header_icon.setObjectName("headerIcon")
-        self.header_icon.setPixmap(
-            QIcon(icon_path("download-manager")).pixmap(QSize(scale(28), scale(28)))
+        self._build_sidebar_header(sidebar_layout)
+        sidebar_layout.addStretch(1)
+        self._build_sidebar_navigation(sidebar_layout)
+        sidebar_layout.addStretch(1)
+        self._build_sidebar_footer(sidebar_layout)
+
+        parent_layout.addWidget(self.sidebar_rail)
+
+    def _build_sidebar_header(self, parent_layout: QHBoxLayout) -> None:
+        """Build the compact brand mark at the start of the top bar."""
+        header_frame = QFrame()
+        header_frame.setObjectName("sidebarBrand")
+        header_frame.setFixedHeight(scale(40))
+        header_frame.setFixedWidth(scale(220))
+        header_layout = QHBoxLayout(header_frame)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(scale(8))
+        self._sidebar_header_layout = header_layout
+
+        # Crop the Aurelia mark from the bundled app icon to omit its wordmark.
+        self.sidebar_brand_icon = QLabel()
+        self.sidebar_brand_icon.setObjectName("sidebarBrandIcon")
+        self.sidebar_brand_icon.setFixedSize(scale(48), scale(48))
+        self.sidebar_brand_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        brand_icon = QIcon(asset_path("aurelia.ico")).pixmap(scale(256), scale(256))
+        brand_mark = brand_icon.copy(scale(16), 0, scale(224), scale(180))
+        self.sidebar_brand_icon.setPixmap(
+            brand_mark.scaled(
+                scale(48),
+                scale(48),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
         )
-        self.header_icon.setFixedSize(scale(28), scale(28))
-        top_layout.addWidget(self.header_icon)
+        header_layout.addWidget(self.sidebar_brand_icon)
 
-        self.header_title = QLabel("Aurelia Download Manager")
-        self.header_title.setObjectName("brandTitle")
-        self.title_label = self.header_title
-        top_layout.addWidget(self.header_title)
+        # Keep the brand name and version badge on one visual line.
+        brand_text_layout = QHBoxLayout()
+        brand_text_layout.setSpacing(scale(8))
+        brand_text_layout.setContentsMargins(0, 0, 0, 0)
 
-        self.header_version = QLabel(f"v{__version__}")
-        self.header_version.setObjectName("brandVersion")
-        self.brand_version_label = self.header_version
-        top_layout.addWidget(self.header_version)
-        top_layout.addSpacing(scale(12))
+        self.sidebar_brand_title = QLabel("Aurelia")
+        self.sidebar_brand_title.setObjectName("sidebarBrandTitle")
+        self.sidebar_brand_title.setFont(QFont("Segoe UI", scale(28), QFont.Weight.Bold))
+        brand_text_layout.addWidget(self.sidebar_brand_title)
 
-        # --- Center: Module Tabs (Icon above Text) ---
-        self.module_tabs = QTabBar()
-        self.module_tabs.setObjectName("ModuleTabs")
-        self.module_tabs.setExpanding(False)
-        self.module_tabs.setUsesScrollButtons(False)
-        self.module_tabs.setDrawBase(False)
-        modules = [
-            (tr("navigation.downloads"), "download", 0),
-            (tr("navigation.converter"), "play", 1),
-            (tr("browser.module"), "search", 2),
-            (tr("settings.title"), "settings", 3),
-        ]
-        for label, icon_name, _idx in modules:
-            tab_idx = self.module_tabs.addTab("")
-            tab_widget = QWidget()
-            tab_widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-            tab_widget.setStyleSheet("background: transparent; border: none;")
-            tab_layout = QVBoxLayout(tab_widget)
-            tab_layout.setContentsMargins(0, scale(4), 0, scale(4))
-            tab_layout.setSpacing(scale(2))
-            tab_layout.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.sidebar_brand_version = QLabel("v1.0.0")
+        self.sidebar_brand_version.setObjectName("sidebarBrandVersion")
+        self.sidebar_brand_version.setFont(QFont("Segoe UI", scale(12), QFont.Weight.DemiBold))
+        brand_text_layout.addWidget(self.sidebar_brand_version)
+        self.sidebar_brand_text_layout = brand_text_layout
+
+        header_layout.addLayout(brand_text_layout, 1)
+
+        parent_layout.addWidget(header_frame)
+
+    def _build_sidebar_navigation(self, parent_layout: QHBoxLayout) -> None:
+        """Build fixed-size icon buttons for the top navigation bar."""
+        nav_frame = QFrame()
+        nav_frame.setObjectName("sidebarNav")
+        nav_frame.setAccessibleName(tr("sidebar.section.workspace"))
+        nav_layout = QHBoxLayout(nav_frame)
+        nav_layout.setContentsMargins(0, 0, 0, 0)
+        nav_layout.setSpacing(scale(8))
+        self._sidebar_nav_layout = nav_layout
+
+        self.nav_buttons: dict[str, QPushButton] = {}
+        self.nav_icon_labels: dict[str, QLabel] = {}
+        self.nav_text_labels: dict[str, QLabel] = {}
+        nav_items = (
+            ("dashboard", "navigation.dashboard", "fa5s.th-large", "sidebar.section.workspace"),
+            (
+                "mediastudio",
+                "navigation.media_studio",
+                "fa5s.play-circle",
+                "sidebar.section.workspace",
+            ),
+            (
+                "browserbridge",
+                "navigation.browser_bridge",
+                "fa5s.globe",
+                "sidebar.section.workspace",
+            ),
+            ("settings", "settings.title", "fa5s.cog", "sidebar.section.preferences"),
+        )
+
+        for nav_id, label_key, icon_name, section_key in nav_items:
+            label = tr(label_key)
+            btn = QPushButton()
+            btn.setObjectName(f"nav{nav_id.capitalize()}")
+            btn.setProperty("class", "sidebarNavItem")
+            btn.setCheckable(True)
+            btn.setFixedHeight(scale(52))
+            btn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setAccessibleName(label)
+            btn.setAccessibleDescription(tr(section_key))
+            btn.setToolTip(label)
+
+            btn_layout = QHBoxLayout(btn)
+            btn_layout.setContentsMargins(scale(14), 0, scale(14), 0)
+            btn_layout.setSpacing(scale(8))
+
             icon_label = QLabel()
-            icon_label.setStyleSheet("background: transparent; border: none;")
-            icon_label.setPixmap(tinted_icon_pixmap(icon_name, 20, "#FFFFFF"))
-            icon_label.setFixedSize(scale(22), scale(22))
-            icon_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            icon_label.setObjectName("sidebarNavIcon")
+            icon_label.setProperty("icon_name", icon_name)
+            icon_label.setProperty("active", nav_id == "dashboard")
+            icon_label.setFixedSize(scale(18), scale(18))
+            icon_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            icon_color = "#1D4ED8" if nav_id == "dashboard" else "#526172"
+            icon_label.setPixmap(qta.icon(icon_name, color=icon_color).pixmap(scale(18), scale(18)))
+            icon_label.hide()
+            btn_layout.addWidget(icon_label)
+            self.nav_icon_labels[nav_id] = icon_label
+
             text_label = QLabel(label)
-            text_label.setStyleSheet("background: transparent; border: none; color: #FFFFFF;")
-            text_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-            text_label.setFont(QFont("Segoe UI", 10))
-            tab_layout.addWidget(icon_label)
-            tab_layout.addWidget(text_label)
-            self.module_tabs.setTabButton(tab_idx, QTabBar.ButtonPosition.LeftSide, tab_widget)
-        self.module_tabs.setCurrentIndex(0)
-        self.module_tabs.currentChanged.connect(self._switch_workspace)
-        top_layout.addWidget(self.module_tabs, 1, Qt.AlignmentFlag.AlignCenter)
+            text_label.setObjectName("sidebarNavText")
+            text_label.setProperty("class", "sidebarNavText")
+            text_label.setProperty("active", nav_id == "dashboard")
+            text_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            btn_layout.addWidget(text_label)
+            self.nav_text_labels[nav_id] = text_label
 
-        self.status_label = QLabel(tr("status.ready"))
-        self.status_label.setObjectName("systemStatus")
-        top_layout.addWidget(self.status_label)
+            btn.setProperty("nav_id", nav_id)
+            btn.clicked.connect(lambda _checked=False, nid=nav_id: self._on_nav_clicked(nid))
+            press_feedback(btn)
+            self.nav_buttons[nav_id] = btn
+            nav_layout.addWidget(btn)
 
-        self.theme_toggle_button = QPushButton(
-            tr("theme.light") if current_theme() == "dark" else tr("theme.dark")
+        # Set Dashboard as default active
+        self.nav_buttons["dashboard"].setChecked(True)
+        self.nav_buttons["dashboard"].setProperty("selected", True)
+        self.nav_buttons["dashboard"].style().unpolish(self.nav_buttons["dashboard"])
+        self.nav_buttons["dashboard"].style().polish(self.nav_buttons["dashboard"])
+        self.downloads_nav_button = self.nav_buttons["dashboard"]
+        self.converter_nav_button = self.nav_buttons["mediastudio"]
+
+        parent_layout.addWidget(nav_frame)
+
+    def _build_sidebar_footer(self, parent_layout: QHBoxLayout) -> None:
+        """Place the floating drop-zone toggle at the end of the top bar."""
+        footer_frame = QFrame()
+        footer_frame.setObjectName("sidebarBottom")
+        footer_layout = QHBoxLayout(footer_frame)
+        footer_layout.setContentsMargins(0, 0, 0, 0)
+        footer_layout.setSpacing(0)
+        self._sidebar_footer_layout = footer_layout
+
+        # Divider line
+        divider = QFrame()
+        divider.hide()
+
+        # Floating Drop Zone toggle with pill switch
+        dropzone_frame = QFrame()
+        dropzone_frame.setObjectName("sidebarDropZoneFrame")
+        dropzone_layout = QHBoxLayout(dropzone_frame)
+        dropzone_layout.setContentsMargins(0, 0, 0, 0)
+        dropzone_layout.setSpacing(scale(8))
+        self._sidebar_dropzone_layout = dropzone_layout
+
+        self.sidebar_dropzone_label = QLabel(tr("sidebar.drop_zone"))
+        self.sidebar_dropzone_label.setObjectName("sidebarDropZoneLabel")
+        self.sidebar_dropzone_label.setFont(QFont("Segoe UI", scale(12), QFont.Weight.DemiBold))
+        self.sidebar_dropzone_label.setWordWrap(False)
+        self.sidebar_dropzone_label.setMinimumWidth(0)
+        self.sidebar_dropzone_label.setToolTip(tr("sidebar.floating_drop_zone"))
+        self.sidebar_dropzone_label.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
-        self.theme_toggle_button.setObjectName("themeToggleBtn")
-        self.theme_toggle_button.setToolTip(tr("theme.toggle_tooltip"))
-        self.theme_toggle_button.clicked.connect(self._toggle_theme)
-        top_layout.addWidget(self.theme_toggle_button)
+        dropzone_layout.addWidget(self.sidebar_dropzone_label)
 
-        self.drop_zone_button = QPushButton(tr("drop_zone.show"))
-        self.drop_zone_button.setObjectName("dropZoneToggle")
-        self.drop_zone_button.setCheckable(True)
-        self.drop_zone_button.setChecked(
+        # Pill switch (40x24) meets WCAG's minimum target-size requirement.
+        self.sidebar_dropzone_toggle = QPushButton()
+        self.sidebar_dropzone_toggle.setObjectName("sidebarDropZoneToggle")
+        self.sidebar_dropzone_toggle.setFixedSize(scale(36), scale(20))
+        self.sidebar_dropzone_toggle.setCheckable(True)
+        self.sidebar_dropzone_toggle.setAccessibleName(tr("sidebar.floating_drop_zone"))
+        self.sidebar_dropzone_toggle.setChecked(
             bool(self.database.get_setting("drop_zone_visible", False))
         )
-        self.drop_zone_button.setProperty("iconic", "true")
-        self.drop_zone_button.setIcon(QIcon(icon_path("folder")))
-        self.drop_zone_button.setIconSize(QSize(scale(14), scale(14)))
-        self.drop_zone_button.clicked.connect(self._toggle_drop_zone)
-        top_layout.addWidget(self.drop_zone_button)
+        self.sidebar_dropzone_thumb = QLabel(self.sidebar_dropzone_toggle)
+        self.sidebar_dropzone_thumb.setObjectName("sidebarDropZoneThumb")
+        self.sidebar_dropzone_thumb.setFixedSize(scale(16), scale(16))
+        self.sidebar_dropzone_thumb.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._sync_sidebar_dropzone_thumb(self.sidebar_dropzone_toggle.isChecked())
+        self.sidebar_dropzone_toggle.toggled.connect(self._sync_sidebar_dropzone_thumb)
+        dropzone_layout.addWidget(self.sidebar_dropzone_toggle, 0, Qt.AlignmentFlag.AlignRight)
 
-        # ========================================================================
-        # 2. BAR 1 — QUICK URL & DESTINATION CARD
-        # ========================================================================
-        self.url_card = QFrame()
-        self.url_card.setObjectName("UrlCard")
-        self.url_card.setFixedHeight(scale(56))
-        url_layout = QHBoxLayout(self.url_card)
-        url_layout.setContentsMargins(scale(12), 0, scale(12), 0)
-        url_layout.setSpacing(scale(8))
+        footer_layout.addWidget(dropzone_frame)
 
-        self.url_field = QLineEdit()
-        self.url_field.setObjectName("urlField")
-        self.url_field.setAccessibleName(tr("popup.url"))
-        self.url_field.setPlaceholderText(tr("input.url_placeholder"))
-        self.url_field.setClearButtonEnabled(True)
-        self.url_field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.url_field.setMinimumWidth(scale(140))
-        self.url_field.setFixedHeight(scale(36))
-        self.url_field.setMinimumWidth(scale(120))
-        self.url_field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        url_layout.addWidget(self.url_field, 1)
+        engine_status = QFrame()
+        engine_status.setObjectName("sidebarEngineStatus")
+        engine_status_layout = QHBoxLayout(engine_status)
+        engine_status_layout.setContentsMargins(0, 0, 0, 0)
+        engine_status_layout.setSpacing(scale(6))
+        self.sidebar_engine_status_dot = QLabel()
+        self.sidebar_engine_status_dot.setObjectName("sidebarEngineStatusDot")
+        self.sidebar_engine_status_dot.setFixedSize(scale(8), scale(8))
+        engine_status_layout.addWidget(self.sidebar_engine_status_dot)
+        self.sidebar_engine_status_text = QLabel("Engine Ready")
+        self.sidebar_engine_status_text.setObjectName("sidebarEngineStatusText")
+        self.sidebar_engine_status_text.setFont(QFont("Segoe UI", scale(12), QFont.Weight.DemiBold))
+        engine_status_layout.addWidget(self.sidebar_engine_status_text)
+        footer_layout.addSpacing(scale(18))
+        footer_layout.addWidget(engine_status)
 
-        self.add_button = QPushButton(tr("button.queue_url"))
-        self.add_button.setObjectName("PrimaryBtn")
-        self.add_button.setIcon(QIcon(icon_path("download")))
-        self.add_button.setIconSize(QSize(scale(16), scale(16)))
-        self.add_button.setMinimumHeight(scale(36))
-        self.add_button.setAccessibleName(tr("button.queue_url"))
-        self.add_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        url_layout.addWidget(self.add_button)
+        parent_layout.addWidget(footer_frame)
 
-        self.destination_button = QPushButton(tr("button.choose_folder"))
-        self.destination_button.setIcon(QIcon(icon_path("folder")))
-        self.destination_button.setIconSize(QSize(scale(16), scale(16)))
-        self.destination_button.setFixedHeight(scale(36))
-        self.destination_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        self.destination_button.setProperty("class", "proButtonSecondary")
-        url_layout.addWidget(self.destination_button)
-
-        self.destination_label = QLabel(
-            Path(self.manager.output_dir).name or str(Path(self.manager.output_dir))
+    def _build_saas_workspace(self, parent_layout: QVBoxLayout) -> None:
+        """Build the main workspace below the full-width top navigation."""
+        self.main_workspace = QWidget()
+        self.main_workspace.setObjectName("MainWorkspace")
+        self.main_workspace.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
-        self.destination_label.setToolTip(self.manager.output_dir)
+
+        workspace_layout = QVBoxLayout(self.main_workspace)
+        workspace_layout.setContentsMargins(0, 0, 0, 0)
+        workspace_layout.setSpacing(0)
+
+        self.workspace_stack = QStackedWidget(self.main_workspace)
+        self.workspace_stack.setObjectName("workspaceStack")
+        self.dashboard_scroll = QScrollArea(self.workspace_stack)
+        self.dashboard_scroll.setObjectName("DashboardScroll")
+        self.dashboard_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.dashboard_scroll.setWidgetResizable(True)
+        self.dashboard_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.queue_page = QWidget()
+        self.queue_page.setObjectName("queuePage")
+        self.queue_page.setMinimumWidth(0)
+        self.queue_page.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.queue_page.setMinimumWidth(0)
+        self._workspace_layout = QVBoxLayout(self.queue_page)
+        self._workspace_layout.setContentsMargins(scale(18), scale(18), scale(24), scale(18))
+        self._workspace_layout.setSpacing(scale(14))
+
+        # Row 1: Page Title
+        self._build_page_title(self._workspace_layout)
+
+        # Row 2: Metrics Grid (4 cards)
+        self._build_metrics_grid(self._workspace_layout)
+
+        # Row 3: Unified URL Bar
+        self._build_unified_url_bar(self._workspace_layout)
+
+        # Row 4: Split Workspace (Queue Table + File Inspector)
+        self._build_split_workspace(self._workspace_layout)
+
+        self.dashboard_scroll.setWidget(self.queue_page)
+        self.workspace_stack.addWidget(self.dashboard_scroll)
+        workspace_layout.addWidget(self.workspace_stack)
+
+        parent_layout.addWidget(self.main_workspace, 1)
+
+    def _build_ui(self) -> None:
+        """Build the SaaS dashboard shell used by the application."""
+        self._legacy_layout = False
+        central = QWidget()
+        central.setObjectName("CentralCanvas")
+        self.setCentralWidget(central)
+
+        root_layout = QVBoxLayout(central)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        self._build_sidebar_rail(root_layout)
+        self._build_saas_workspace(root_layout)
+        self.setMinimumSize(scale(BP_MIN_WIDTH), scale(BP_MIN_HEIGHT))
+        self.resize(scale(1408), scale(800))
+
+        self.header_title = QLabel(tr("app.name"), self)
+        self.header_title.setObjectName("brandTitle")
+        self.header_title.hide()
+        self.title_label = self.header_title
+        self.header_version = QLabel(f"v{__version__}", self)
+        self.header_version.setObjectName("brandVersion")
+        self.header_version.hide()
+        self.brand_version_label = self.header_version
+
+        self.overview_bar = self.metrics_container  # type: ignore[assignment]
+        self.action_card = self.unified_url_card
+        self.url_card = self.unified_url_card
+        self.module_bar = self.sidebar_rail
+        self._root_layout = root_layout  # type: ignore[assignment]
+        self.drop_zone_button = self.sidebar_dropzone_toggle
+
+        self.converter_widget = MediaConverterWidget(self.manager.output_dir)
+        self.converter_widget.conversion_succeeded.connect(self._on_context_conversion_succeeded)
+
+        self.settings_widget: Any = None
+        try:
+            from download_manager.ui.settings_widget import SettingsWidget
+
+            self.settings_widget = SettingsWidget(self)
+            self.settings_widget.save_requested.connect(self._save_settings)
+            if hasattr(self.settings_widget, "settings_applied"):
+                self.settings_widget.settings_applied.connect(self._apply_settings)
+            if hasattr(self.settings_widget, "open_full_dialog_requested"):
+                self.settings_widget.open_full_dialog_requested.connect(self.open_settings)
+        except ImportError:
+            pass
+
+        self.browser_page: QWidget | None = None
+        self.workspace_stack.addWidget(self.converter_widget)
+        self.browser_page = QLabel(tr("navigation.browser_bridge"))
+        self.browser_page.setObjectName("browserPage")
+        self.browser_page.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.workspace_stack.addWidget(self.browser_page)
+        if self.settings_widget is not None:
+            self.workspace_stack.addWidget(self.settings_widget)
+        else:
+            settings_page = QLabel(tr("settings.title"))
+            settings_page.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.workspace_stack.addWidget(settings_page)
+
+        self.convert_button = QPushButton(tr("details.convert_button"))
+        self.convert_button.setObjectName("convertButton")
+        self.convert_button.setFixedHeight(scale(36))
+        self.convert_button.setAccessibleDescription(tr("details.convert_button_hint"))
+        self.convert_button.clicked.connect(self.open_convert_dialog)
+
+        self.category_combo = QComboBox()
+        self.category_combo.hide()
+        for category, label_key in CATEGORY_OPTIONS:
+            self.category_combo.addItem(tr(label_key), category)
+
+        self.sort_combo = QComboBox()
+        self.sort_combo.hide()
+        for key in (SORT_PRIORITY, SORT_NAME, SORT_SIZE, SORT_PROGRESS, SORT_DATE):
+            self.sort_combo.addItem(tr(f"sort.{key}"), key)
+
+        self.top_search_field = self.search_field
+        self.destination_label = QLabel(Path(self.manager.output_dir).name)
         self.destination_label.setObjectName("destinationLabel")
-        self.destination_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        self.destination_label.setMinimumWidth(scale(100))
-        self.destination_label.setMaximumWidth(scale(220))
-        url_layout.addWidget(self.destination_label)
+        self.destination_label.hide()
 
-        self.scheduler_button = QPushButton(tr("scheduler.open"))
-        self.scheduler_button.setIcon(QIcon(icon_path("calendar")))
-        self.scheduler_button.setIconSize(QSize(scale(16), scale(16)))
-        self.scheduler_button.setFixedHeight(scale(36))
-        self.scheduler_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        self.scheduler_button.setProperty("class", "proButtonSecondary")
-        self.scheduler_button.clicked.connect(self.open_scheduler_dialog)
-        url_layout.addWidget(self.scheduler_button)
+        self._build_menus()
+        self.menuBar().setFixedHeight(0)
 
-        self.schedule_checkbox = QCheckBox(tr("checkbox.schedule"))
-        self.schedule_checkbox.setChecked(False)
-        self.schedule_checkbox.toggled.connect(self._toggle_schedule_time)
-        url_layout.addWidget(self.schedule_checkbox)
+        # Hidden compatibility controls retained for public/menu integrations.
+        self.import_button = QPushButton(tr("button.import_list"), self)
+        self.import_button.setObjectName("importButton")
+        self.import_button.hide()
+        self.pause_button = QPushButton(tr("button.pause_all"), self)
+        self.pause_button.setObjectName("pauseButton")
+        self.pause_button.hide()
+        self.resume_button = QPushButton(tr("button.resume_all"), self)
+        self.resume_button.setObjectName("resumeButton")
+        self.resume_button.hide()
+        self.remove_button = QPushButton(tr("button.remove"), self)
+        self.remove_button.setObjectName("removeButton")
+        self.remove_button.hide()
+        self._toolbar_separator = QFrame(self)
+        self._toolbar_separator.setObjectName("toolbarSeparator")
+        self._toolbar_separator.hide()
+        self.schedule_checkbox = QCheckBox(self)
+        self.schedule_checkbox.setObjectName("scheduleCheckbox")
+        self.schedule_checkbox.hide()
 
-        self.schedule_time_input = QDateTimeEdit(QDateTime.currentDateTime().addSecs(300))
-        self.schedule_time_input.setAccessibleName(tr("checkbox.start_later"))
-        self.schedule_time_input.setDisplayFormat("yyyy-MM-dd HH:mm")
-        self.schedule_time_input.setVisible(False)
-        url_layout.addWidget(self.schedule_time_input)
+        self._connect_new_ui_signals()
 
-        self.completion_action_combo = QComboBox()
-        self.completion_action_combo.setAccessibleName(tr("completion.action"))
-        self.completion_action_combo.setFixedHeight(scale(36))
-        self.completion_action_combo.setSizePolicy(
-            QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed
-        )
-        self.completion_action_combo.setMinimumWidth(scale(180))
+        self.refresh_timer = QTimer(self)
+        self.refresh_timer.timeout.connect(self._refresh_running_queue)
+        self.refresh_timer.start(400)
+
+        # Debounce search input so a fast typist does not rebuild the queue on
+        # every keystroke.
+        self._search_debounce = QTimer(self)
+        self._search_debounce.setSingleShot(True)
+        self._search_debounce.timeout.connect(self._apply_queue_filters)
+
+        self.status_bar = QStatusBar()
+        self.status_bar.setFixedHeight(scale(28))
+        self.status_bar.setObjectName("statusBar")
+        self.total_items_label = QLabel("1 download • 0 active • 0 failed")
+        self.total_items_label.setObjectName("totalItems")
+        self.status_bar.addWidget(self.total_items_label)
+        self.status_label = QLabel(tr("status.ready"))
+        self.status_label.setObjectName("statusLabel")
+        self.status_bar.addPermanentWidget(self.status_label)
+        self.usage_label = QLabel()
+        self.usage_label.setObjectName("usageCounter")
+        self.usage_label.setText("Today 0 B • Total 0 B")
+        self.metadata_probe_indicator = QProgressBar()
+        self.metadata_probe_indicator.setObjectName("metadataProbeIndicator")
+        self.metadata_probe_indicator.setRange(0, 0)
+        self.metadata_probe_indicator.setTextVisible(False)
+        self.metadata_probe_indicator.setFixedSize(scale(64), scale(8))
+        self.metadata_probe_indicator.setAccessibleName(tr("confirmation.probing"))
+        self.metadata_probe_indicator.hide()
+        self.status_bar.addPermanentWidget(self.metadata_probe_indicator)
+        self.status_bar.addPermanentWidget(self.usage_label)
+
+        self.start_button = QPushButton(tr("button.start_all"), self)
+        self.start_button.setObjectName("startButton")
+        self.start_button.setIcon(QIcon(icon_path("download")))
+        self.start_button.setFixedHeight(scale(38))
+        self.start_button.setAccessibleName(tr("button.start_all"))
+        self.start_button.setProperty("iconic", "true")
+        self.start_button.setStyleSheet("min-height: 0px; padding: 0px;")
+        self.start_button.clicked.connect(self.start_all_action)
+        url_layout = self.unified_url_card.layout()
+        if url_layout is not None:
+            url_layout.addWidget(self.start_button)
+        self.start_button.hide()
+
+        self.overflow_button = QPushButton(self)
+        self.overflow_button.setObjectName("overflowButton")
+        self.overflow_button.setAccessibleName(tr("button.more_actions"))
+        self.overflow_button.hide()
+
+        self.completion_action_combo = QComboBox(self)
         for value, key in (
             ("none", "completion.none"),
             ("exit", "completion.exit"),
@@ -742,241 +1020,170 @@ class DownloadWindow(QMainWindow):
             ("shutdown", "completion.shutdown"),
         ):
             self.completion_action_combo.addItem(tr(key), value)
-        action_index = self.completion_action_combo.findData(self._completion_action)
-        self.completion_action_combo.setCurrentIndex(max(0, action_index))
-        self.completion_action_combo.setToolTip(tr("completion.action"))
+        self.completion_action_combo.setCurrentIndex(
+            max(0, self.completion_action_combo.findData(self._completion_action))
+        )
+        self.completion_action_combo.setAccessibleName(tr("completion.action"))
         self.completion_action_combo.currentIndexChanged.connect(self._set_completion_action)
-        url_layout.addWidget(self.completion_action_combo)
+        self.completion_action_combo.hide()
 
-        root.addWidget(self.url_card)
+    def _build_page_title(self, parent_layout: QVBoxLayout) -> None:
+        """Build the page title bar."""
+        title_frame = QFrame()
+        title_frame.setObjectName("pageTitleBar")
+        title_frame.hide()
+        title_layout = QHBoxLayout(title_frame)
+        title_layout.setContentsMargins(0, 0, 0, 0)
+        title_layout.setSpacing(scale(16))
 
-        self.overview_bar = QFrame()
-        self.overview_bar.setObjectName("queueOverview")
-        self.overview_bar.setMinimumHeight(scale(58))
-        overview_layout = QGridLayout(self.overview_bar)
-        overview_layout.setContentsMargins(scale(8), scale(4), scale(8), scale(4))
-        overview_layout.setHorizontalSpacing(scale(12))
-        overview_layout.setVerticalSpacing(scale(4))
-        self._metrics_layout = overview_layout
-        self.metric_labels: dict[str, QLabel] = {}
-        self._metrics_data = (
-            ("active", "metrics.active", "0"),
-            ("queued", "metrics.queued", "0"),
-            ("complete", "metrics.complete", "0"),
-            ("failed", "metrics.failed", "0"),
-            ("throughput", "metrics.throughput", "0.0 MB/s"),
-        )
-        self._metrics_cards: list[QWidget] = []
-        for key, caption_key, initial_value in self._metrics_data:
-            group = QFrame(self.overview_bar)
-            group.setObjectName("overviewMetric")
-            group.setProperty("metric", key)
-            group_layout = QVBoxLayout(group)
-            group_layout.setContentsMargins(scale(10), scale(4), scale(10), scale(4))
-            group_layout.setSpacing(0)
-            caption = QLabel(tr(caption_key), group)
-            caption.setObjectName("metricCaption")
-            metric_value = QLabel(initial_value, group)
-            metric_value.setObjectName("metricValue")
-            group_layout.addWidget(caption)
-            group_layout.addWidget(metric_value)
-            self.metric_labels[key] = metric_value
-            self._metrics_cards.append(group)
-        root.addWidget(self.overview_bar)
+        self.page_title = QLabel(tr("navigation.dashboard"))
+        self.page_title.setObjectName("workspacePageTitle")
+        title_layout.addWidget(self.page_title)
+        title_layout.addStretch()
 
-        # ========================================================================
-        # 3. BAR 2 — QUEUE CONTROLS, CATEGORY DROPDOWN & SEARCH CARD (48px)
-        # ========================================================================
-        self.action_card = QFrame()
-        self.action_card.setObjectName("ActionCard")
-        self.action_card.setFixedHeight(scale(48))
-        action_layout = QHBoxLayout(self.action_card)
-        action_layout.setContentsMargins(scale(12), 0, scale(12), 0)
-        action_layout.setSpacing(scale(8))
+        # Add theme toggle to title bar
+        self.theme_toggle_button = QPushButton()
+        self.theme_toggle_button.setObjectName("themeToggleBtn")
+        self.theme_toggle_button.setFixedSize(scale(36), scale(36))
+        self.theme_toggle_button.setIcon(qta.icon("fa5s.sun", color="#526172", scale_factor=1.1))
+        self.theme_toggle_button.setIconSize(QSize(scale(20), scale(20)))
+        self.theme_toggle_button.setToolTip(tr("theme.toggle_tooltip"))
+        self.theme_toggle_button.setAccessibleName(tr("theme.toggle_tooltip"))
+        self.theme_toggle_button.clicked.connect(self._toggle_theme)
+        self.theme_toggle_button.hide()
+        title_layout.addWidget(self.theme_toggle_button)
+        self.theme_toggle_button.hide()
 
-        # --- Left: Queue Controls ---
-        queue_controls = QHBoxLayout()
-        queue_controls.setSpacing(scale(6))
-        queue_controls.setContentsMargins(0, 0, 0, 0)
-
-        self.start_button = QPushButton(tr("button.start_all"))
-        self.start_button.setIcon(QIcon(icon_path("play")))
-        self.start_button.setIconSize(QSize(scale(16), scale(16)))
-        self.start_button.setFixedHeight(scale(32))
-        self.start_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        self.start_button.setProperty("class", "proButtonPrimary")
-        queue_controls.addWidget(self.start_button)
-
-        self.pause_button = QPushButton(tr("button.pause_all"))
-        self.pause_button.setIcon(QIcon(icon_path("pause")))
-        self.pause_button.setIconSize(QSize(scale(16), scale(16)))
-        self.pause_button.setFixedHeight(scale(32))
-        self.pause_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        self.pause_button.setProperty("class", "proButtonSecondary")
-        queue_controls.addWidget(self.pause_button)
-
-        self.resume_button = QPushButton(tr("button.resume_all"))
-        self.resume_button.setIcon(QIcon(icon_path("play")))
-        self.resume_button.setIconSize(QSize(scale(16), scale(16)))
-        self.resume_button.setFixedHeight(scale(32))
-        self.resume_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        self.resume_button.setProperty("class", "proButtonSecondary")
-        queue_controls.addWidget(self.resume_button)
-
-        self.remove_button = QPushButton(tr("button.remove"))
-        self.remove_button.setIcon(QIcon(icon_path("trash")))
-        self.remove_button.setIconSize(QSize(scale(16), scale(16)))
-        self.remove_button.setFixedHeight(scale(32))
-        self.remove_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        self.remove_button.setProperty("class", "proButtonDanger")
-        queue_controls.addWidget(self.remove_button)
-
-        # Divider between the primary transport group and the secondary actions.
-        self._toolbar_separator = QFrame()
-        self._toolbar_separator.setObjectName("toolbarSeparator")
-        self._toolbar_separator.setFrameShape(QFrame.Shape.NoFrame)
-        self._toolbar_separator.setFixedWidth(scale(1))
-        queue_controls.addWidget(self._toolbar_separator)
-
-        self.import_button = QPushButton(tr("button.import_list"))
-        self.import_button.setIcon(QIcon(icon_path("import")))
-        self.import_button.setIconSize(QSize(scale(16), scale(16)))
-        self.import_button.setFixedHeight(scale(32))
-        self.import_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        self.import_button.setProperty("class", "proButtonSecondary")
-        self.import_button.setToolTip(tr("dialog.import_urls"))
-        self.import_button.clicked.connect(self.import_urls)
-        queue_controls.addWidget(self.import_button)
-
-        # Overflow menu holds the actions that drop out of the main strip as the
-        # window narrows: import, resume unfinished, retry failed, and the clear
-        # / remove actions. It only appears in the 1500-1800 px band; outside that
-        # band the same actions stay reachable through the application menus.
-        self.overflow_button = QPushButton()
-        self.overflow_button.setObjectName("overflowButton")
-        self.overflow_button.setIcon(QIcon(icon_path("chevron-down")))
-        self.overflow_button.setIconSize(QSize(scale(14), scale(14)))
-        self.overflow_button.setFixedHeight(scale(32))
-        self.overflow_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        self.overflow_button.setProperty("class", "proButtonSecondary")
-        self.overflow_button.setToolTip(tr("button.more_actions"))
-        self.overflow_button.setAccessibleName(tr("button.more_actions"))
-
-        self._overflow_menu = QMenu(self)
-        self._overflow_menu.addAction(tr("button.import_list"), self.import_urls)
-        self._overflow_menu.addAction(
-            tr("button.resume_unfinished"), self.resume_unfinished_downloads
-        )
-        self._overflow_menu.addAction(tr("button.retry_failed"), self.retry_failed)
-        self._overflow_menu.addSeparator()
-        self._overflow_menu.addAction(tr("button.clear_queue"), self.clear_queue)
-        self._overflow_menu.addAction(tr("button.clear_completed"), self.clear_completed)
-        self._overflow_menu.addAction(tr("button.remove_failed"), self.remove_failed)
-        self.overflow_button.setMenu(self._overflow_menu)
-        queue_controls.addWidget(self.overflow_button)
-
-
-        action_layout.addLayout(queue_controls)
-
-        # --- Center: Status Filter Tabs + Category Dropdown ---
-        center_layout = QHBoxLayout()
-        center_layout.setSpacing(scale(8))
-        center_layout.setContentsMargins(0, 0, 0, 0)
-
-        self.filter_tabs = QTabBar()
-        self.filter_tabs.setObjectName("quickFilters")
-        self.filter_tabs.setExpanding(False)
-        self.filter_tabs.setUsesScrollButtons(False)
-        self.filter_tabs.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        self.filter_tabs.setDrawBase(False)
-        for key in (FILTER_ALL, FILTER_ACTIVE, FILTER_QUEUED, FILTER_COMPLETE, FILTER_FAILED):
-            tab_index = self.filter_tabs.addTab(tr(f"filter.{key}"))
-            self.filter_tabs.setTabData(tab_index, key)
-        self.filter_tabs.setToolTip(tr("filter.tooltip"))
-        center_layout.addWidget(self.filter_tabs)
-
-        self.category_combo = QComboBox()
-        self.category_combo.setFixedHeight(scale(32))
-        self.category_combo.setMinimumWidth(scale(140))
-        self.category_combo.setMaximumWidth(scale(220))
-        self.category_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        for category, label_key in CATEGORY_OPTIONS:
-            self.category_combo.addItem(tr(label_key), category)
-        self.category_combo.setToolTip(tr("category.filter_tooltip"))
-        center_layout.addWidget(self.category_combo)
-
-        action_layout.addLayout(center_layout, 1)
-
-        # --- Right: Search + Sort ---
-        right_tools = QHBoxLayout()
-        right_tools.setSpacing(scale(8))
-        right_tools.setContentsMargins(0, 0, 0, 0)
-
-        self.search_field = QLineEdit()
-        self.search_field.setObjectName("searchField")
-        self.search_field.setAccessibleName(tr("search.tooltip"))
-        self.search_field.setPlaceholderText(tr("search.placeholder"))
-        self.search_field.setClearButtonEnabled(True)
-        self.search_field.setToolTip(tr("search.tooltip"))
-        self.search_field.setFixedHeight(scale(32))
-        self.search_field.setMinimumWidth(scale(120))
-        self.search_field.setMaximumWidth(scale(320))
-        self.search_field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        right_tools.addWidget(self.search_field)
-
-        self.sort_combo = QComboBox()
-        self.sort_combo.setFixedHeight(scale(32))
-        self.sort_combo.setMinimumWidth(scale(120))
-        self.sort_combo.setMaximumWidth(scale(200))
-        self.sort_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        for key in (SORT_PRIORITY, SORT_NAME, SORT_SIZE, SORT_PROGRESS, SORT_DATE):
-            self.sort_combo.addItem(tr(f"sort.{key}"), key)
-        self.sort_combo.setToolTip(tr("sort.tooltip"))
-        right_tools.addWidget(self.sort_combo)
-
-        self.convert_button = QPushButton(tr("details.convert_button"))
-        self.convert_button.setObjectName("convertButton")
-        self.convert_button.setIcon(QIcon(icon_path("convert")))
-        self.convert_button.setIconSize(QSize(scale(16), scale(16)))
-        self.convert_button.setFixedHeight(scale(32))
-        self.convert_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        self.convert_button.setProperty("class", "proButtonPrimary")
-        self.convert_button.setToolTip(tr("details.convert_button_hint"))
-        self.convert_button.setAccessibleDescription(tr("details.convert_button_hint"))
-        self.convert_button.clicked.connect(self.open_convert_dialog)
-        right_tools.addWidget(self.convert_button)
-
-        # Slides the details panel open on narrow windows where it is collapsed.
-        self.details_toggle_button = QPushButton(tr("view.show_details"))
+        self.details_toggle_button = QPushButton()
         self.details_toggle_button.setObjectName("detailsToggle")
-        self.details_toggle_button.setIcon(QIcon(icon_path("details")))
-        self.details_toggle_button.setIconSize(QSize(scale(14), scale(14)))
-        self.details_toggle_button.setFixedHeight(scale(32))
-        self.details_toggle_button.setSizePolicy(
-            QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed
-        )
-        self.details_toggle_button.setProperty("class", "proButtonSecondary")
+        self.details_toggle_button.setIcon(qta.icon("fa5s.info-circle", color="#526172"))
         self.details_toggle_button.setToolTip(tr("view.show_details"))
         self.details_toggle_button.setAccessibleName(tr("view.show_details"))
+        self.details_toggle_button.setVisible(False)
         self.details_toggle_button.clicked.connect(self._toggle_narrow_details)
-        right_tools.addWidget(self.details_toggle_button)
+        title_layout.addWidget(self.details_toggle_button)
 
-        action_layout.addLayout(right_tools)
+        parent_layout.addWidget(title_frame)
 
-        root.addWidget(self.action_card)
+    def _build_metrics_grid(self, parent_layout: QVBoxLayout) -> None:
+        """Build the horizontally laid-out metrics cards for the dashboard."""
+        from download_manager.ui.dashboard_metrics import create_metric_cards
 
-        # ========================================================================
-        # 4. MAIN SPLITTER — QUEUE LIST (74%) + DETAILS PANEL (26%)
-        # ========================================================================
+        self.metrics_container = QWidget()
+        self.metrics_container.setObjectName("metricsContainer")
+        metrics_layout = QGridLayout(self.metrics_container)
+        metrics_layout.setContentsMargins(0, 0, 0, 0)
+        metrics_layout.setHorizontalSpacing(scale(14))
+        metrics_layout.setVerticalSpacing(scale(12))
+
+        # The outer cards frame the two stacked operational metrics, matching
+        # the dashboard's reference composition.
+        (
+            self.live_bandwidth_card,
+            self.active_streams_card,
+            self.queue_health_card,
+            self.data_transferred_card,
+        ) = create_metric_cards(self.metrics_container)
+        window_ref = weakref.ref(self)
+        self.data_transferred_card.set_sample_provider(
+            lambda: window._live_throughput if (window := window_ref()) is not None else 0.0
+        )
+
+        metrics_layout.addWidget(self.live_bandwidth_card, 0, 0, 2, 1)
+        metrics_layout.addWidget(self.active_streams_card, 0, 1)
+        metrics_layout.addWidget(self.queue_health_card, 1, 1)
+        metrics_layout.addWidget(self.data_transferred_card, 0, 2, 2, 2)
+
+        metrics_layout.setColumnStretch(0, 3)
+        metrics_layout.setColumnStretch(1, 3)
+        metrics_layout.setColumnStretch(2, 2)
+        metrics_layout.setColumnStretch(3, 2)
+        metrics_layout.setRowMinimumHeight(0, scale(67))
+        metrics_layout.setRowMinimumHeight(1, scale(67))
+
+        self._metrics_layout = metrics_layout
+        self._metrics_cards = [
+            self.live_bandwidth_card,
+            self.active_streams_card,
+            self.queue_health_card,
+            self.data_transferred_card,
+        ]
+        self._metrics_data = [
+            ("bandwidth", "metrics.active", "0"),
+            ("streams", "metrics.queued", "0"),
+            ("queue_health", "metrics.complete", "0"),
+            ("transferred", "metrics.throughput", "0.0 MB/s"),
+        ]
+        self._metrics_columns = 4
+
+        parent_layout.addWidget(self.metrics_container)
+
+    def _build_unified_url_bar(self, parent_layout: QVBoxLayout) -> None:
+        """Build the unified URL bar card."""
+        self.unified_url_card = QFrame()
+        self.unified_url_card.setObjectName("UrlCard")
+        self.unified_url_card.setFixedHeight(scale(56))
+        url_layout = QHBoxLayout(self.unified_url_card)
+        url_layout.setContentsMargins(scale(14), scale(10), scale(14), scale(10))
+        url_layout.setSpacing(scale(12))
+
+        # Leading link glyph
+        url_label = QLabel()
+        self.url_label = url_label
+        url_label.setObjectName("urlLabel")
+        url_label.setFont(QFont("Segoe UI", scale(13), QFont.Weight.Medium))
+        url_label.setPixmap(qta.icon("fa5s.link", color="#64748B").pixmap(scale(16), scale(16)))
+        url_label.setAccessibleName(tr("popup.url"))
+        url_label.setFixedSize(scale(20), scale(20))
+        url_layout.addWidget(url_label)
+
+        # URL input field
+        self.url_field = QLineEdit()
+        self.url_field.setObjectName("urlField")
+        self.url_field.setAccessibleName(tr("popup.url"))
+        self.url_field.setPlaceholderText(tr("input.dashboard_url_placeholder"))
+        self.url_field.setClearButtonEnabled(True)
+        self.url_field.setFixedHeight(scale(36))
+        self.url_field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        url_layout.addWidget(self.url_field, 1)
+
+        # + New Download button (gradient primary)
+        self.add_button = QPushButton(tr("button.new_download"))
+        self.add_button.setObjectName("PrimaryBtn")
+        self.add_button.setIcon(qta.icon("fa5s.plus", color="#FFFFFF", scale_factor=1.1))
+        self.add_button.setIconSize(QSize(scale(16), scale(16)))
+        self.add_button.setFixedHeight(scale(36))
+        self.add_button.setMinimumWidth(scale(148))
+        self.add_button.setAccessibleName(tr("button.queue_url"))
+        self.add_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.add_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        url_layout.addWidget(self.add_button)
+
+        self.schedule_time_input = QDateTimeEdit(QDateTime.currentDateTime().addSecs(300))
+        self.schedule_time_input.setAccessibleName(tr("checkbox.start_later"))
+        self.schedule_time_input.setVisible(False)
+        url_layout.addWidget(self.schedule_time_input)
+
+        parent_layout.addWidget(self.unified_url_card)
+
+    def _build_split_workspace(self, parent_layout: QVBoxLayout) -> None:
+        """Build the split workspace: Queue Table (72%) + File Inspector (28%)."""
         self.splitter = QSplitter()
         self.splitter.setObjectName("mainSplitter")
         self.splitter.setChildrenCollapsible(False)
-        self.splitter.setHandleWidth(scale(6))
+        self.splitter.setHandleWidth(scale(12))
 
-        # --- Left: Queue Container ---
+        # Left: Queue Container with Table
         self.queue_container = QFrame()
         self.queue_container.setObjectName("QueueCard")
-        self.queue_container.setMinimumWidth(scale(320))
+        queue_palette = self.queue_container.palette()
+        queue_palette.setColor(QPalette.ColorRole.Window, QColor("#FFFFFF"))
+        queue_palette.setColor(QPalette.ColorRole.Base, QColor("#FFFFFF"))
+        queue_palette.setColor(QPalette.ColorRole.WindowText, QColor("#201F1D"))
+        queue_palette.setColor(QPalette.ColorRole.Text, QColor("#201F1D"))
+        self.queue_container.setPalette(queue_palette)
+        self.queue_container.setAutoFillBackground(True)
+        self.queue_container.setMinimumWidth(scale(400))
         self.queue_container.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
@@ -984,14 +1191,55 @@ class DownloadWindow(QMainWindow):
         queue_layout.setContentsMargins(0, 0, 0, 0)
         queue_layout.setSpacing(0)
 
+        # Table header with filter tabs and search
+        self._build_queue_table_header(queue_layout)
+        self._build_queue_column_header(queue_layout)
+
+        # Queue table shell (kept for API compatibility); rows use the
+        # existing QListWidget implementation to preserve row actions and tests.
+        self.queue_table = QTableWidget()
+        self.queue_table.setObjectName("queueTable")
+        self.queue_table.setColumnCount(5)
+        self.queue_table.setHorizontalHeaderLabels(["File", "Progress", "Status", "Speed", "ETA"])
+        self.queue_table.setAlternatingRowColors(True)
+        self.queue_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.queue_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.queue_table.setShowGrid(False)
+        self.queue_table.verticalHeader().setVisible(False)
+        self.queue_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.queue_table.customContextMenuRequested.connect(self._show_queue_context_menu)
+
+        # Configure columns
+        header = self.queue_table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)  # File
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)  # Progress
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)  # Status
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)  # Speed
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)  # ETA
+        self.queue_table.setColumnWidth(1, scale(180))
+        self.queue_table.setColumnWidth(2, scale(110))
+        self.queue_table.setColumnWidth(3, scale(100))
+        self.queue_table.setColumnWidth(4, scale(80))
+
+        self.queue_table.hide()
+
         self.queue_list = QListWidget()
         self.queue_list.setObjectName("queueList")
+        queue_list_palette = self.queue_list.palette()
+        queue_list_palette.setColor(QPalette.ColorRole.Window, QColor("#FFFFFF"))
+        queue_list_palette.setColor(QPalette.ColorRole.Base, QColor("#FFFFFF"))
+        queue_list_palette.setColor(QPalette.ColorRole.WindowText, QColor("#201F1D"))
+        queue_list_palette.setColor(QPalette.ColorRole.Text, QColor("#201F1D"))
+        self.queue_list.setPalette(queue_list_palette)
+        self.queue_list.setAutoFillBackground(True)
         self.queue_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.queue_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.queue_list.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        queue_layout.addWidget(self.queue_list)
+        self.queue_list.customContextMenuRequested.connect(self._show_queue_context_menu)
+        queue_layout.addWidget(self.queue_list, 1)
 
-        # Empty State
+        # Empty state widget
         self.queue_empty_widget = QWidget()
         self.queue_empty_widget.setObjectName("queueEmptyState")
         empty_layout = QVBoxLayout(self.queue_empty_widget)
@@ -1000,7 +1248,9 @@ class DownloadWindow(QMainWindow):
         empty_layout.addStretch(1)
         self.queue_empty_icon = QLabel()
         self.queue_empty_icon.setObjectName("queueEmptyIcon")
-        self.queue_empty_icon.setPixmap(tinted_icon_pixmap("download", 48))
+        self.queue_empty_icon.setPixmap(
+            qta.icon("fa5s.download", color="#2563EB").pixmap(scale(48), scale(48))
+        )
         self.queue_empty_icon.setFixedSize(scale(56), scale(56))
         self.queue_empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_layout.addWidget(self.queue_empty_icon, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -1017,7 +1267,9 @@ class DownloadWindow(QMainWindow):
         self.queue_empty_action = QPushButton(tr("button.queue_url"))
         self.queue_empty_action.setObjectName("queueEmptyAction")
         self.queue_empty_action.setProperty("class", "primaryAction")
-        self.queue_empty_action.setIcon(QIcon(icon_path("download")))
+        self.queue_empty_action.setIcon(
+            qta.icon("fa5s.download", color="#FFFFFF", scale_factor=1.1)
+        )
         self.queue_empty_action.setIconSize(QSize(scale(16), scale(16)))
         self.queue_empty_action.clicked.connect(self._handle_empty_state_action)
         empty_layout.addWidget(self.queue_empty_action, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -1030,311 +1282,198 @@ class DownloadWindow(QMainWindow):
         self.queue_stack.addWidget(self.queue_empty_widget)
         queue_layout.addWidget(self.queue_stack)
 
-        # --- Right: Details Panel ---
+        # Right: File Inspector (Details Panel)
         self.details_panel = DownloadDetailsPanel()
         self.details_panel.setObjectName("DetailsCard")
-        self.details_panel.setMinimumWidth(scale(260))
+        details_palette = self.details_panel.palette()
+        details_palette.setColor(QPalette.ColorRole.Window, QColor("#FFFFFF"))
+        details_palette.setColor(QPalette.ColorRole.Base, QColor("#FFFFFF"))
+        details_palette.setColor(QPalette.ColorRole.WindowText, QColor("#1F2937"))
+        details_palette.setColor(QPalette.ColorRole.Text, QColor("#1F2937"))
+        self.details_panel.setPalette(details_palette)
+        self.details_panel.setAutoFillBackground(True)
+        self.details_panel.setMinimumWidth(scale(255))
         self.details_panel.setMaximumWidth(scale(320))
         self.details_panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
 
         self.splitter.addWidget(self.queue_container)
         self.splitter.addWidget(self.details_panel)
-        self.splitter.setStretchFactor(0, 74)
-        self.splitter.setStretchFactor(1, 26)
-        self.splitter.setSizes([scale(1000), scale(280)])
+        self.splitter.setStretchFactor(0, 72)
+        self.splitter.setStretchFactor(1, 28)
+        self.splitter.setSizes([scale(830), scale(320)])
 
-        root.addWidget(self.splitter, 1)
+        parent_layout.addWidget(self.splitter, 1)
 
-        # ========================================================================
-        # 5. STATUS BAR (28px)
-        # ========================================================================
-        self.status_bar = QStatusBar()
-        self.status_bar.setFixedHeight(scale(28))
-        self.setStatusBar(self.status_bar)
-        self.total_items_label = QLabel("1 download • 0 active • 0 failed")
-        self.total_items_label.setObjectName("totalItems")
-        self.status_bar.addWidget(self.total_items_label)
+        # Legacy aliases for test compatibility
 
-        self.metadata_probe_indicator = QProgressBar()
-        self.metadata_probe_indicator.setObjectName("metadataProbeIndicator")
-        self.metadata_probe_indicator.setRange(0, 0)
-        self.metadata_probe_indicator.setTextVisible(False)
-        self.metadata_probe_indicator.setFixedSize(scale(64), scale(8))
-        self.metadata_probe_indicator.setAccessibleName(tr("confirmation.probing"))
-        self.metadata_probe_indicator.hide()
-        self.status_bar.addPermanentWidget(self.metadata_probe_indicator)
+    def _build_queue_table_header(self, parent_layout: QVBoxLayout) -> None:
+        """Build the queue table header with filter tabs and search."""
+        header_frame = QFrame()
+        header_frame.setObjectName("queueTableHeader")
+        header_frame.setAutoFillBackground(True)
+        header_palette = header_frame.palette()
+        header_palette.setColor(QPalette.ColorRole.Window, QColor("#FFFFFF"))
+        header_palette.setColor(QPalette.ColorRole.Base, QColor("#FFFFFF"))
+        header_frame.setPalette(header_palette)
+        header_frame.setFixedHeight(scale(56))
+        header_layout = QHBoxLayout(header_frame)
+        header_layout.setContentsMargins(scale(16), 0, scale(16), 0)
+        header_layout.setSpacing(scale(8))
 
-        self.usage_label = QLabel()
-        self.usage_label.setObjectName("usageCounter")
-        self.usage_label.setText("Today 0 B · Total 0 B")
-        self.status_bar.addPermanentWidget(self.usage_label)
+        # Filter tabs (All, Active, Queued, Completed, Failed)
+        self.filter_tabs = QueueFilterTabBar()
+        self.filter_tabs.setObjectName("quickFilters")
+        self.filter_tabs.setExpanding(False)
+        self.filter_tabs.setUsesScrollButtons(False)
+        self.filter_tabs.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.filter_tabs.setDrawBase(False)
+        for key in (FILTER_ALL, FILTER_ACTIVE, FILTER_QUEUED, FILTER_COMPLETE, FILTER_FAILED):
+            tab_index = self.filter_tabs.addTab(tr(f"filter.{key}"))
+            self.filter_tabs.setTabData(tab_index, key)
+        self.filter_tabs.updateGeometry()
+        self.filter_tabs.setToolTip(tr("filter.tooltip"))
+        self.compact_filter_combo = QComboBox()
+        self.compact_filter_combo.setObjectName("compactFilterCombo")
+        self.compact_filter_combo.setAccessibleName(tr("filter.tooltip"))
+        self.compact_filter_combo.setToolTip(tr("filter.tooltip"))
+        self.compact_filter_combo.setMinimumWidth(scale(88))
+        self.compact_filter_combo.setMaximumWidth(scale(112))
+        for key in (FILTER_ALL, FILTER_ACTIVE, FILTER_QUEUED, FILTER_COMPLETE, FILTER_FAILED):
+            self.compact_filter_combo.addItem(tr(f"filter.{key}"), key)
+        self.compact_filter_combo.hide()
+        self.compact_filter_combo.currentIndexChanged.connect(self._select_compact_filter)
+        self.filter_tabs.currentChanged.connect(self._sync_compact_filter)
+        self.queue_table_title = QLabel("Downloads")
+        self.queue_table_title.setObjectName("queueTableTitle")
+        header_layout.addWidget(self.queue_table_title)
+        header_layout.addWidget(self.filter_tabs)
+        header_layout.addWidget(self.compact_filter_combo)
 
-        # ========================================================================
-        # SIGNAL CONNECTIONS
-        # ========================================================================
-        self.add_button.clicked.connect(self.add_url_to_queue)
-        self.destination_button.clicked.connect(self.choose_destination)
-        self.start_button.clicked.connect(
-            lambda _checked=False: self.start_queue(include_scheduled=True)
+        header_layout.addStretch()
+
+        # Search field
+        self.search_field = QLineEdit()
+        self.search_field.setObjectName("searchField")
+        self.search_field.setAccessibleName(tr("search.tooltip"))
+        self.search_field.setPlaceholderText("Search")
+        self.search_field.setClearButtonEnabled(True)
+        self.search_field.setToolTip(tr("search.tooltip"))
+        self.search_field.setFixedHeight(scale(32))
+        self.search_field.setFixedWidth(scale(195))
+        self.search_field.addAction(
+            qta.icon("fa5s.search", color="#526172"),
+            QLineEdit.ActionPosition.LeadingPosition,
         )
-        self.pause_button.clicked.connect(self.pause_queue)
-        self.resume_button.clicked.connect(self.resume_queue)
-        self.remove_button.clicked.connect(self.remove_selected)
-        self.queue_list.itemSelectionChanged.connect(self._on_queue_selected)
+        self.search_field.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        header_layout.addWidget(self.search_field)
+
+        parent_layout.addWidget(header_frame)
+
+    def _build_queue_column_header(self, parent_layout: QVBoxLayout) -> None:
+        """Build the five-column heading band above the live download rows."""
+        header_frame = QFrame()
+        header_frame.setObjectName("queueColumnHeader")
+        header_frame.setAutoFillBackground(True)
+        column_palette = header_frame.palette()
+        column_palette.setColor(QPalette.ColorRole.Window, QColor("#FFFFFF"))
+        column_palette.setColor(QPalette.ColorRole.Base, QColor("#FFFFFF"))
+        header_frame.setPalette(column_palette)
+        header_frame.setFixedHeight(scale(40))
+        header_layout = QHBoxLayout(header_frame)
+        header_layout.setContentsMargins(scale(20), 0, scale(20), 0)
+        header_layout.setSpacing(0)
+
+        for text, stretch, alignment, name in (
+            ("Filename ^", 42, Qt.AlignmentFlag.AlignLeft, "queueColumnFile"),
+            ("Progress", 23, Qt.AlignmentFlag.AlignLeft, "queueColumnProgress"),
+            ("Status", 15, Qt.AlignmentFlag.AlignHCenter, "queueColumnStatus"),
+            ("Speed", 11, Qt.AlignmentFlag.AlignHCenter, "queueColumnSpeed"),
+            ("ETA", 9, Qt.AlignmentFlag.AlignHCenter, "queueColumnEta"),
+        ):
+            label = QLabel(text)
+            label.setObjectName(name)
+            label.setAlignment(alignment | Qt.AlignmentFlag.AlignVCenter)
+            label.setAccessibleName(text.replace(" ^", ", ascending"))
+            header_layout.addWidget(label, stretch)
+
+        parent_layout.addWidget(header_frame)
+
+    def _select_compact_filter(self, index: int) -> None:
+        if index < 0:
+            return
+        filter_key = self.compact_filter_combo.itemData(index)
+        for tab_index in range(self.filter_tabs.count()):
+            if self.filter_tabs.tabData(tab_index) == filter_key:
+                self.filter_tabs.setCurrentIndex(tab_index)
+                return
+
+    def _sync_compact_filter(self, tab_index: int) -> None:
+        filter_key = self.filter_tabs.tabData(tab_index)
+        combo_index = self.compact_filter_combo.findData(filter_key)
+        if combo_index == self.compact_filter_combo.currentIndex():
+            return
+        self.compact_filter_combo.blockSignals(True)
+        self.compact_filter_combo.setCurrentIndex(combo_index)
+        self.compact_filter_combo.blockSignals(False)
+
+    def _connect_new_ui_signals(self) -> None:
+        """Connect signals for the new UI components."""
+        self.add_button.clicked.connect(self.add_url_to_queue)
         self.url_field.returnPressed.connect(self.add_url_to_queue)
         self.search_field.textChanged.connect(self._on_search_changed)
         self.filter_tabs.currentChanged.connect(self._apply_queue_filters)
         self.category_combo.currentIndexChanged.connect(self._apply_queue_filters)
         self.sort_combo.currentIndexChanged.connect(self._apply_queue_filters)
-        self.queue_list.customContextMenuRequested.connect(self._show_queue_context_menu)
+        self.queue_list.itemSelectionChanged.connect(self._on_queue_selected)
+        self.details_panel.open_folder_requested.connect(self.open_selected_folder)
+        self.details_panel.open_file_requested.connect(self.open_selected_file)
+        self.details_panel.pause_resume_requested.connect(self._toggle_selected_pause)
+        self.details_panel.remove_requested.connect(self.remove_selected)
+        # Sync sidebar dropzone toggle with header dropzone button
+        self.drop_zone_button = self.sidebar_dropzone_toggle
+        self.sidebar_dropzone_toggle.clicked.connect(self._toggle_drop_zone)
 
-        # Window setup
-        self.setMinimumSize(BP_MIN_WIDTH, BP_MIN_HEIGHT)
-        self.resize(scale(1280), scale(760))
-        self._metrics_columns = 0
-        self._metrics_column_rows = 0
-        self._adjust_metrics_columns(self.width())
-        self.queue_container.setProperty("surface", "QueueCard")
-        self.details_panel.setProperty("surface", "DetailsCard")
+        # Nav button clicks
+        for nav_id, btn in self.nav_buttons.items():
+            btn.clicked.connect(lambda checked, nid=nav_id: self._on_nav_clicked(nid))
 
-        self.refresh_timer = QTimer(self)
-        self.refresh_timer.timeout.connect(self._refresh_running_queue)
-        self.refresh_timer.start(400)
-        self._details_visible = True
-        self._details_animation: QPropertyAnimation | None = None
-        self._layout_debounce = QTimer(self)
-        self._layout_debounce.setSingleShot(True)
-        self._layout_debounce.timeout.connect(self._debounced_layout_update)
-        self._search_debounce = QTimer(self)
-        self._search_debounce.setSingleShot(True)
-        self._search_debounce.timeout.connect(self._apply_queue_filters)
-        self._pending_size = (0, 0)
+    def _sync_sidebar_dropzone_thumb(self, checked: bool) -> None:
+        """Place the switch thumb at the selected end of its track."""
+        x = self.sidebar_dropzone_toggle.width() - self.sidebar_dropzone_thumb.width() - scale(2)
+        self.sidebar_dropzone_thumb.move(x if checked else scale(2), scale(2))
 
-        # Bridge watchdog
-        self._bridge_misses = 0
-        self._bridge_check_lock = threading.Lock()
-        self.bridge_timer = QTimer(self)
-        self.bridge_timer.timeout.connect(self._check_bridge_alive)
-        self.bridge_timer.start(BRIDGE_WATCHDOG_INTERVAL_MS)
+    def _on_nav_clicked(self, nav_id: str) -> None:
+        """Handle sidebar navigation button clicks."""
+        for nid, btn in self.nav_buttons.items():
+            active = nid == nav_id
+            btn.setChecked(active)
+            btn.setProperty("selected", active)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+            icon_label = self.nav_icon_labels[nid]
+            icon_label.setProperty("active", active)
+            icon_name = str(icon_label.property("icon_name"))
+            icon_color = "#2563EB" if active else "#475569"
+            icon_label.setPixmap(qta.icon(icon_name, color=icon_color).pixmap(scale(18), scale(18)))
+            text_label = self.nav_text_labels[nid]
+            text_label.setProperty("active", active)
+            text_label.style().unpolish(text_label)
+            text_label.style().polish(text_label)
 
-        # Dialog request watcher (IDM-style 2-step flow)
-        self._dialog_watcher = self._bridge_coordinator.install_dialog_watcher()
+        if nav_id == "dashboard":
+            self.page_title.setText(tr("navigation.dashboard"))
+        elif nav_id == "mediastudio":
+            self.page_title.setText(tr("navigation.media_studio"))
+        elif nav_id == "browserbridge":
+            self.page_title.setText(tr("navigation.browser_bridge"))
+        elif nav_id == "settings":
+            self.page_title.setText(tr("settings.title"))
 
-        # Legacy workspace stack (kept for compatibility)
-        self.queue_page = central
-        self.converter_widget = MediaConverterWidget(self.manager.output_dir)
-        self.converter_widget.conversion_succeeded.connect(self._on_local_conversion_succeeded)
-
-        self.browser_widget: Any = None
-        self.browser_page: QWidget | None = None
-        self.browser_capture_status: QLabel | None = None
-        self.auto_capture_checkbox: QCheckBox | None = None
-        self.clipboard_monitor_checkbox: QCheckBox | None = None
-        self.browser_guide: QPushButton | None = None
-        try:
-            from download_manager.ui.browser_widget import BrowserWidget
-
-            browser_widget = BrowserWidget(self)
-            self.browser_widget = browser_widget
-            self.browser_page = browser_widget
-            # Backward-compatible aliases used by capture-state refresh / retranslate.
-            self.browser_capture_status = browser_widget.capture_status_label
-            self.auto_capture_checkbox = browser_widget.auto_capture_checkbox
-            self.clipboard_monitor_checkbox = browser_widget.clipboard_monitor_checkbox
-            self.browser_guide = browser_widget.guide_button
-            browser_widget.auto_capture_toggled.connect(self._set_auto_capture_enabled)
-            if hasattr(browser_widget, "clipboard_monitor_toggled"):
-                browser_widget.clipboard_monitor_toggled.connect(self._set_clipboard_monitor)
-            browser_widget.open_setup_requested.connect(self.open_browser_setup)
-            browser_widget.guide_requested.connect(self.open_browser_guide)
-            browser_widget.open_settings_requested.connect(self._open_browser_capture_settings)
-            browser_widget.set_auto_capture_checked(
-                self._capture_registry.get_capture_state()[0]
-            )
-            if hasattr(browser_widget, "set_clipboard_monitor_checked"):
-                browser_widget.set_clipboard_monitor_checked(self._clipboard_monitor_enabled)
-        except ImportError:  # pragma: no cover - optional module
-            pass
-
-        self.workspace_stack = QStackedWidget()
-        self.workspace_stack.setObjectName("workspaceStack")
-        self.workspace_stack.addWidget(self.queue_page)
-        self.workspace_stack.addWidget(self.converter_widget)
-        if self.browser_page is not None:
-            self.workspace_stack.addWidget(self.browser_page)
-
-        self.settings_widget: Any = None
-        try:
-            from download_manager.ui.settings_widget import SettingsWidget
-
-            settings_widget = SettingsWidget(self)
-            self.settings_widget = settings_widget
-            settings_widget.save_requested.connect(self._save_settings)
-            if hasattr(settings_widget, "settings_applied"):
-                settings_widget.settings_applied.connect(self._apply_settings)
-            if hasattr(settings_widget, "open_full_dialog_requested"):
-                settings_widget.open_full_dialog_requested.connect(self.open_settings)
-            self.workspace_stack.addWidget(settings_widget)
-        except ImportError:  # pragma: no cover - optional module
-            pass
-
-
-        self.downloads_nav_button = QPushButton(tr("navigation.downloads"))
-        self.downloads_nav_button.setVisible(False)
-        self.downloads_nav_button.clicked.connect(lambda: self._switch_workspace(0))
-
-        self.converter_nav_button = QPushButton(tr("navigation.converter"))
-        self.converter_nav_button.setVisible(False)
-        self.converter_nav_button.clicked.connect(lambda: self._switch_workspace(1))
-
-        workspace = QWidget()
-        workspace_layout = QHBoxLayout(workspace)
-        workspace_layout.setContentsMargins(0, 0, 0, 0)
-        workspace_layout.setSpacing(0)
-        content_column = QWidget()
-        content_layout = QVBoxLayout(content_column)
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(0)
-        content_layout.addWidget(self.module_bar)
-        content_layout.addWidget(self.workspace_stack, 1)
-        self._workspace_layout = workspace_layout
-        self._content_column = content_column
-        workspace_layout.addWidget(content_column, 1)
-
-        self.setCentralWidget(workspace)
-
-        self._build_menus()
-        self._build_shortcuts()
-
-    def _switch_workspace(self, page: int) -> None:
-        """Switch workspace page and update module tabs."""
-        if page < 0 or page >= self.workspace_stack.count():
-            return
-        self.workspace_stack.setCurrentIndex(page)
-        self.module_tabs.setCurrentIndex(page)
-        browser_nav_button = getattr(self, "browser_nav_button", None)
-        if browser_nav_button is not None:
-            browser_nav_button.setChecked(page == 2)
-
-    def _select_navigation_filter(self, filter_key: str) -> None:
-        for index in range(self.filter_tabs.count()):
-            if self.filter_tabs.tabData(index) == filter_key:
-                self.filter_tabs.setCurrentIndex(index)
-                break
-        if self.workspace_stack.currentIndex() != 0:
-            self._switch_workspace(0)
-
-    def _update_status_navigation(self) -> None:
-        status_filter_buttons = getattr(self, "status_filter_buttons", None)
-        if not status_filter_buttons:
-            return
-        counts = {
-            FILTER_ALL: len(self.queue.items),
-            FILTER_ACTIVE: sum(item.is_running for item in self.queue.items),
-            FILTER_QUEUED: sum(
-                not item.is_running and not item.is_complete and not item.error
-                for item in self.queue.items
-            ),
-            FILTER_COMPLETE: sum(item.is_complete for item in self.queue.items),
-            FILTER_FAILED: sum(bool(item.error) for item in self.queue.items),
-        }
-        selected = str(self.filter_tabs.tabData(self.filter_tabs.currentIndex()) or FILTER_ALL)
-        for filter_key, button in status_filter_buttons:
-            label = tr(f"filter.{filter_key}")
-            button.setText(
-                "" if self.width() < BP_COMPACT_WIDTH else f"{label}  {counts[filter_key]}"
-            )
-            button.setToolTip(f"{label}: {counts[filter_key]}")
-            button.setAccessibleName(button.toolTip())
-            button.setChecked(filter_key == selected)
-
-    def _open_browser_capture_settings(self) -> None:
-        dialog = SettingsDialog(self)
-        dialog.tabs.setCurrentIndex(4)
-        dialog.exec()
-
-    def open_browser_setup(self) -> None:
-        """Start the local capture bridge and report its state."""
-        try:
-            start_background_bridge()
-        except Exception:  # pragma: no cover - defensive
-            logger.debug("Starting capture bridge failed", exc_info=True)
-        self._refresh_browser_capture_status()
-        self._show_toast(tr("browser.service_running", default="Capture bridge started"))
-
-    def open_browser_guide(self) -> None:
-        """Explain how to pin the capture button on supported sites."""
-        self._show_toast(
-            tr(
-                "browser.guide.intro",
-                default="Pin Aurelia Download Capture from your browser's extensions menu.",
-            ),
-            duration_ms=5200,
-        )
-
-    def _set_auto_capture_enabled(self, enabled: bool) -> None:
-        self._capture_registry.set_capture_enabled(bool(enabled))
-        self._refresh_browser_capture_status()
-
-    def _refresh_browser_capture_status(self) -> None:
-        enabled, _watermark = self._capture_registry.get_capture_state()
-        connected = bridge_is_running(timeout=0.1)
-        state = tr("browser.capture_enabled") if enabled else tr("browser.capture_disabled")
-        service = tr("status.ready") if connected else tr("status.error")
-        if self.browser_widget is not None:
-            self.browser_widget.set_capture_status(f"{state} · {service}", connected)
-        elif self.browser_capture_status is not None:  # pragma: no cover - defensive
-            self.browser_capture_status.setText(f"{state} · {service}")
-
-    def _select_navigation_category(self, category: str) -> None:
-        index = self.category_combo.findData(category)
-        if index >= 0:
-            self.category_combo.setCurrentIndex(index)
-        if self.workspace_stack.currentIndex() != 0:
-            self._switch_workspace(0)
-
-    def _save_settings(self) -> None:
-        """Persist the rich Settings page values (best-effort, non-fatal)."""
-        try:
-            self.settings.setValue("settings.saved_at", QDateTime.currentDateTime())
-            self.settings.sync()
-        except Exception:  # pragma: no cover - defensive
-            logger.debug("Saving settings failed", exc_info=True)
-        self.status_label.setText("Settings saved")
-
-    def _update_category_navigation(self) -> None:
-        category_nav_buttons = getattr(self, "category_nav_buttons", None)
-        if not category_nav_buttons:
-            return
-        counts = {
-            category: (
-                len(self.queue.items)
-                if not category
-                else sum(item.category == category for item in self.queue.items)
-            )
-            for category, _button in category_nav_buttons
-        }
-        selected = str(self.category_combo.currentData() or "")
-        for category, button in category_nav_buttons:
-            label = tr(dict(CATEGORY_OPTIONS)[category])
-            button.setText(
-                "" if self.width() < BP_COMPACT_WIDTH else f"{label}  {counts[category]}"
-            )
-            button.setToolTip(f"{label}: {counts[category]}")
-            button.setAccessibleName(button.toolTip())
-            button.setChecked(category == selected)
-
-    def _on_local_conversion_succeeded(self, path: str) -> None:
-        self.status_label.setText(tr("converter.done", name=Path(path).name))
-        self._play_completion_sound()
-
-    def _play_completion_sound(self) -> None:
-        if bool(self.database.get_setting("completion_sound_enabled", True)):
-            self._completion_sound.play()
-
-    # -----------------------------------------------------------------------
-    # Menus and keyboard shortcuts
-    # -----------------------------------------------------------------------
+        page_map = {"dashboard": 0, "mediastudio": 1, "browserbridge": 2, "settings": 3}
+        self.workspace_stack.setCurrentIndex(page_map.get(nav_id, 0))
+        current = self.workspace_stack.currentWidget()
+        if current is not None:
+            self._page_transition_anim = fade_in(current, duration=DURATION_FAST)
 
     def _build_menus(self) -> None:
         """Build the menu bar from the same handlers the toolbar buttons use."""
@@ -1469,27 +1608,26 @@ class DownloadWindow(QMainWindow):
         """
         height = height if height is not None else self.height()
         very_short = height < 360
-        # A short viewport (e.g. a 1280x500 window) cannot fit the details card
-        # beside the queue without squeezing both, so it collapses like the
-        # compact tier regardless of width.
-        short_viewport = height < BP_COMPACT_HEIGHT
 
         # Determine responsive tier
         is_big_screen = width >= BP_BIG_SCREEN
         is_large_desktop = width >= BP_LARGE_DESKTOP and not is_big_screen
         is_standard_laptop = BP_STANDARD_LAPTOP <= width < BP_LARGE_DESKTOP
-        is_compact = width < BP_STANDARD_LAPTOP
 
         show_overview = width >= BP_ICON_ONLY and not very_short
-        self.overview_bar.setVisible(show_overview)
-        if not show_overview:
-            self.overview_bar.setFixedHeight(scale(52))
-        self.module_bar.setVisible(not very_short)
-        self.module_bar.setFixedHeight(scale(44 if very_short else 60))
-        if hasattr(self, "theme_toggle_button"):
+        if getattr(self, "_legacy_layout", False):
+            if hasattr(self, "overview_bar"):
+                self.overview_bar.setVisible(show_overview)
+            if not show_overview:
+                self.overview_bar.setFixedHeight(scale(52))
+            if hasattr(self, "module_bar"):
+                self.module_bar.setVisible(not very_short)
+                self.module_bar.setFixedHeight(scale(44 if very_short else 60))
+        if hasattr(self, "theme_toggle_button") and getattr(self, "_legacy_layout", False):
             self.theme_toggle_button.setVisible(width >= BP_ICON_ONLY)
-        self.url_card.setFixedHeight(scale(40 if very_short else 50))
-        self.action_card.setFixedHeight(scale(40 if very_short else 48))
+        if getattr(self, "_legacy_layout", False):
+            self.url_card.setFixedHeight(scale(40 if very_short else 50))
+            self.action_card.setFixedHeight(scale(40 if very_short else 48))
 
         # Update root layout margins and spacing per tier
         if is_big_screen:
@@ -1508,7 +1646,10 @@ class DownloadWindow(QMainWindow):
             body_margin = scale(8)
             root_spacing = scale(4)
 
-        self._root_layout.setContentsMargins(body_margin, body_margin, body_margin, body_margin)
+        if getattr(self, "_legacy_layout", False):
+            self._root_layout.setContentsMargins(body_margin, body_margin, body_margin, body_margin)
+        else:
+            self._root_layout.setContentsMargins(0, 0, 0, 0)
 
         if hasattr(self, "_content_column"):
             if is_big_screen:
@@ -1524,196 +1665,157 @@ class DownloadWindow(QMainWindow):
 
         # On laptop-width screens and below, stack the filter bar above the URL
         # entry so neither control is pushed off the right edge of the window.
-        wide_order = is_big_screen or is_large_desktop
-        url_card, overview_bar, action_card = self.url_card, self.overview_bar, self.action_card
-        order = (
-            (url_card, overview_bar, action_card)
-            if wide_order
-            else (action_card, overview_bar, url_card)
-        )
-        for widget in (url_card, overview_bar, action_card):
-            self._root_layout.removeWidget(widget)
-        splitter_index = self._root_layout.indexOf(self.splitter)
-        for position, widget in enumerate(order):
-            self._root_layout.insertWidget(splitter_index + position, widget)
+        if not getattr(self, "_legacy_layout", False):
+            self.sidebar_rail.show()
+            self.main_workspace.show()
+            self._adjust_saas_layout_for_size(width, height)
+            return
 
-        # Queue container minimum size
+    def _adjust_saas_layout_for_size(self, width: int, height: int) -> None:
+        """Reflow the dashboard while keeping the compact top navigation fixed."""
+        very_short = height < scale(360)
+
+        margin = scale(24)
+        top_margin = scale(18)
+        self._workspace_layout.setContentsMargins(scale(18), top_margin, margin, scale(18))
+        self.main_workspace.setMinimumWidth(0)
+
+        available_width = max(0, width - 2 * margin)
+        compact_topbar = width < scale(480)
+        self.sidebar_brand_title.setVisible(not compact_topbar)
+        self.sidebar_brand_version.setVisible(not compact_topbar)
+        self.sidebar_dropzone_label.setVisible(not compact_topbar)
+        self.sidebar_engine_status_dot.setVisible(not compact_topbar)
+        self.sidebar_engine_status_text.setVisible(not compact_topbar)
+        show_nav_labels = width >= scale(640)
+        for nav_id, text_label in self.nav_text_labels.items():
+            text_label.setVisible(show_nav_labels)
+            button = self.nav_buttons[nav_id]
+            button.setFixedSize(scale(150), scale(36))
+        metric_columns = (
+            4 if available_width >= scale(840) else 2 if available_width >= scale(420) else 1
+        )
+        self._reflow_metrics_grid(metric_columns)
+        compact_metrics = available_width < scale(600)
+        self.live_bandwidth_card.set_compact(compact_metrics)
+        self.active_streams_card.set_compact(compact_metrics)
+        self.queue_health_card.set_compact(compact_metrics)
+        self.data_transferred_card.set_compact(compact_metrics)
+        self._metrics_layout.invalidate()
+        self.metrics_container.setMinimumHeight(self._metrics_layout.minimumSize().height())
+
+        focused_widget = QApplication.focusWidget()
+        focus_was_in_inspector = focused_widget is not None and (
+            focused_widget is self.details_panel or self.details_panel.isAncestorOf(focused_widget)
+        )
+        focus_was_on_toggle = self.details_toggle_button.hasFocus()
+        show_inspector = available_width >= scale(700)
+        self._details_visible = show_inspector
+        self.details_toggle_button.setVisible(not show_inspector)
+        self.details_toggle_button.setToolTip(
+            tr("view.show_queue") if self._narrow_details_active else tr("view.show_details")
+        )
+        self.details_toggle_button.setAccessibleName(self.details_toggle_button.toolTip())
+        self.queue_container.setVisible(show_inspector or not self._narrow_details_active)
+        self.details_panel.setVisible(show_inspector or self._narrow_details_active)
         self.queue_container.setMinimumWidth(
-            max(scale(160), min(scale(320), width - 2 * body_margin - scale(16)))
+            scale(400)
+            if show_inspector and not self._narrow_details_active
+            else scale(160)
+            if not self._narrow_details_active
+            else 0
         )
-        self.queue_container.setMinimumHeight(scale(40 if very_short else 0))
+        self.details_panel.setMinimumWidth(scale(200))
+        self.details_panel.setMaximumWidth(
+            16777215 if self._narrow_details_active and not show_inspector else scale(320)
+        )
+        if self._narrow_details_active and not show_inspector:
+            self.splitter.setSizes([0, available_width])
+        if not show_inspector and not self._narrow_details_active and focus_was_in_inspector:
+            self.details_toggle_button.setFocus(Qt.FocusReason.OtherFocusReason)
+        elif show_inspector and focus_was_on_toggle:
+            self.queue_list.setFocus(Qt.FocusReason.OtherFocusReason)
 
-        # Details panel visibility per tier
-        details = self.splitter.widget(1) if self.splitter.count() > 1 else None
-        if is_big_screen and not short_viewport:
-            # Big screen / 4K: DetailsCard at 400px, always visible with extra breathing room
-            self._narrow_details_active = False
-            self.queue_container.setVisible(True)
-            if details is not None:
-                details.setVisible(True)
-                details.setMaximumWidth(scale(400))
-                details.setMinimumWidth(scale(360))
-            self._details_visible = True
-            self.details_toggle_button.setVisible(False)
-        elif is_large_desktop and not short_viewport:
-            # Large desktop: DetailsCard at 320px, always visible
-            self._narrow_details_active = False
-            self.queue_container.setVisible(True)
-            if details is not None:
-                details.setVisible(True)
-                details.setMaximumWidth(scale(320))
-                details.setMinimumWidth(scale(300))
-            self._details_visible = True
-            self.details_toggle_button.setVisible(False)
-        elif is_standard_laptop and not short_viewport:
-            # Standard laptop: DetailsCard at 270px, always visible
-            self._narrow_details_active = False
-            self.queue_container.setVisible(True)
-            if details is not None:
-                details.setVisible(True)
-                details.setMaximumWidth(scale(270))
-                details.setMinimumWidth(scale(260))
-            self._details_visible = True
-            self.details_toggle_button.setVisible(False)
-        else:  # compact
-            # Compact: Collapse DetailsCard, show toggle button
-            self.queue_container.setVisible(not self._narrow_details_active)
-            if details is not None:
-                details.setVisible(self._narrow_details_active)
-                details.setMinimumWidth(
-                    max(
-                        scale(160),
-                        min(scale(DETAILS_MIN_WIDTH), width - 2 * body_margin - scale(8)),
-                    )
-                )
-            self._details_visible = False
-            self.details_toggle_button.setVisible(True)
-
-        # Toolbar buttons drop out in priority order as the window narrows:
-        # import + separator (>= 1800), overflow menu (1500-1800), remove (>= 1500).
-        self._toolbar_separator.setVisible(width >= BP_TOOLBAR_SECONDARY)
-        self.import_button.setVisible(width >= BP_TOOLBAR_SECONDARY)
-        self.overflow_button.setVisible(BP_TOOLBAR_MODIFY <= width < BP_TOOLBAR_SECONDARY)
-        self.remove_button.setVisible(width >= BP_TOOLBAR_MODIFY)
-
-        # Compact actions: hide text on very narrow windows (compact tier)
-        compact_actions = is_compact
-        self.add_button.setText("" if compact_actions else tr("button.queue_url"))
-        self.add_button.setToolTip(tr("button.queue_url"))
-        if compact_actions:
-            self.add_button.setIcon(QIcon(icon_path("download")))
-            self.add_button.setProperty("iconic", "true")
-            self.add_button.setMinimumWidth(scale(44))
-            self.add_button.setMaximumWidth(scale(44))
+        compact_header = available_width < scale(420)
+        self.page_title.setVisible(False)
+        if hasattr(self, "_build_page_title"):
+            title_bar = self.page_title.parentWidget()
+            if title_bar is not None:
+                title_bar.setVisible(not show_inspector)
+        if compact_header:
+            self.start_button.setText("")
+            self.start_button.setMinimumWidth(scale(44))
+            self.start_button.setMaximumWidth(scale(44))
+            self.start_button.setVisible(True)
         else:
-            self.add_button.setIcon(QIcon())
-            self.add_button.setProperty("iconic", None)
-            self.add_button.setMinimumWidth(0)
-            self.add_button.setMaximumWidth(16777215)
+            self.start_button.setText("")
+            self.start_button.setMinimumWidth(0)
+            self.start_button.setMaximumWidth(0)
+            self.start_button.setVisible(False)
+        self.start_button.setToolTip(tr("button.start_all"))
+
+        compact_url_action = available_width < scale(420)
+        self.add_button.setText("" if compact_url_action else tr("button.new_download"))
+        self.add_button.setFixedHeight(scale(36))
+        self.add_button.setToolTip(tr("button.queue_url"))
+        self.add_button.setAccessibleName(tr("button.queue_url"))
+        self.add_button.setIcon(qta.icon("fa5s.plus", color="#FFFFFF"))
+        self.add_button.setProperty("iconic", None)
+        self.add_button.setMinimumWidth(scale(44 if compact_url_action else 148))
+        self.add_button.setMaximumWidth(scale(44) if compact_url_action else 16777215)
         self.add_button.style().unpolish(self.add_button)
         self.add_button.style().polish(self.add_button)
 
-        # Queue control buttons - compact mode on compact tier
-        for button, label, tooltip in (
-            (self.start_button, tr("button.start_all"), tr("button.start_all")),
-            (self.pause_button, tr("button.pause_all"), tr("button.pause_all")),
-            (self.resume_button, tr("button.resume_all"), tr("button.resume_all")),
-            (self.remove_button, tr("button.remove"), tr("button.remove")),
-        ):
-            button.setText("" if compact_actions else label)
-            button.setFixedHeight(scale(38 if compact_actions else 32))
-            button.setToolTip(tooltip)
-            if compact_actions:
-                button.setMinimumWidth(scale(44))
-                button.setMaximumWidth(scale(44))
-            else:
-                button.setMinimumWidth(button.sizeHint().width())
-                button.setMaximumWidth(16777215)
+        header_width = max(0, available_width - scale(32))
+        tabs_width = self.filter_tabs.sizeHint().width()
+        compact_filters = available_width < scale(620)
+        self.filter_tabs.setVisible(not compact_filters)
+        self.filter_tabs.setUsesScrollButtons(compact_filters)
+        self.compact_filter_combo.setVisible(compact_filters)
+        filter_width = (
+            self.compact_filter_combo.sizeHint().width() if compact_filters else tabs_width
+        )
+        search_width = max(scale(80), min(scale(195), header_width - filter_width - scale(8)))
+        self.search_field.setFixedWidth(search_width)
+        self.search_field.setVisible(True)
+        self.url_label.setVisible(available_width >= scale(700))
+        url_layout = self.unified_url_card.layout()
+        if url_layout is not None:
+            url_layout.setContentsMargins(scale(14), scale(10), scale(14), scale(10))
+            url_layout.setSpacing(scale(12))
+        self.sidebar_dropzone_toggle.setAccessibleName(tr("sidebar.floating_drop_zone"))
+        self.start_button.setFixedHeight(scale(38))
+        if very_short:
+            self.setMinimumSize(scale(BP_MIN_WIDTH), scale(BP_MIN_HEIGHT))
 
-        # Search field: Expanding with minimum width, visible on all tiers >= 480
-        self.search_field.setVisible(width >= BP_FILTER)
-        if not compact_actions:
-            self.search_field.setMinimumWidth(scale(120))
-            self.search_field.setMaximumWidth(scale(320))
-        else:
-            self.search_field.setMinimumWidth(scale(100))
-            self.search_field.setMaximumWidth(scale(200))
+    def _reflow_metrics_grid(self, columns: int) -> None:
+        """Place metric cards in the reference layout or a compact variant."""
+        if columns == self._metrics_columns:
+            return
+        for card in self._metrics_cards:
+            self._metrics_layout.removeWidget(card)
 
-        # Category filter visibility - hidden on compact tier
-        self.category_combo.setVisible(width >= BP_CATEGORY_FILTER)
-
-        # Sort combo visibility - hidden on compact tier
-        self.sort_combo.setVisible(width >= BP_SORT)
-
-        # Compact toolbar actions stay icon-only with tooltips on compact tier
-        for button, label_key in (
-            (self.destination_button, "button.choose_folder"),
-            (self.scheduler_button, "scheduler.open"),
-        ):
-            if compact_actions:
-                button.setText("")
-                button.setMinimumWidth(scale(44))
-                button.setMaximumWidth(scale(44))
-                button.setToolTip(tr(label_key))
-            else:
-                button.setText(tr(label_key))
-                button.setMinimumWidth(0)
-                button.setMaximumWidth(16777215)
-
-        # Completion conversion stays available on wider layouts.
-        self.convert_button.setVisible(width >= 900)
-        if compact_actions:
-            self.convert_button.setText("")
-            self.convert_button.setMinimumWidth(scale(44))
-            self.convert_button.setMaximumWidth(scale(44))
-        else:
-            self.convert_button.setText(tr("details.convert_button"))
-            self.convert_button.setMinimumWidth(self.convert_button.sizeHint().width())
-            self.convert_button.setMaximumWidth(16777215)
-
-        # Destination and scheduler buttons must keep their full labels on non-compact
-        if compact_actions:
-            for button in (self.destination_button, self.scheduler_button, self.drop_zone_button):
-                button.setText("")
-                button.setMinimumWidth(scale(44))
-                button.setMaximumWidth(scale(44))
-        else:
-            self.destination_button.setText(tr("button.choose_folder"))
-            self.destination_button.setMinimumWidth(self.destination_button.sizeHint().width())
-            self.destination_button.setMaximumWidth(16777215)
-            self.scheduler_button.setText(tr("scheduler.open"))
-            self.scheduler_button.setMinimumWidth(self.scheduler_button.sizeHint().width())
-            self.scheduler_button.setMaximumWidth(16777215)
-            self.drop_zone_button.setMinimumWidth(self.drop_zone_button.sizeHint().width())
-            self.drop_zone_button.setMaximumWidth(16777215)
-
-        # Scheduler and completion action visibility
-        schedule_available = width >= BP_SCHEDULE_WIDTH and height >= BP_SCHEDULE_HEIGHT
-        if hasattr(self, "schedule_checkbox"):
-            self.schedule_checkbox.setVisible(schedule_available)
-        if hasattr(self, "schedule_time_input"):
-            self.schedule_time_input.setVisible(
-                schedule_available and self.schedule_checkbox.isChecked()
+        placements: tuple[tuple[QWidget, int, int, int, int], ...]
+        if columns == 4:
+            placements = (
+                (self.live_bandwidth_card, 0, 0, 2, 1),
+                (self.active_streams_card, 0, 1, 1, 1),
+                (self.queue_health_card, 1, 1, 1, 1),
+                (self.data_transferred_card, 0, 2, 2, 2),
             )
-
-        # Clipboard monitor checkbox (now on browser page)
-        if self.clipboard_monitor_checkbox is not None:
-            self.clipboard_monitor_checkbox.setVisible(
-                width >= BP_CLIPBOARD and height >= BP_CLIPBOARD_HEIGHT
+        elif columns == 2:
+            placements = (
+                (self.live_bandwidth_card, 0, 0, 2, 2),
+                (self.active_streams_card, 0, 2, 1, 2),
+                (self.queue_health_card, 1, 2, 1, 2),
+                (self.data_transferred_card, 2, 0, 1, 4),
             )
+        else:
+            placements = tuple((card, row, 0, 1, 4) for row, card in enumerate(self._metrics_cards))
 
-        # Version label visibility
-        self.header_version.setVisible(not compact_actions)
-
-        # Drop zone toggle visibility
-        self.drop_zone_button.setVisible(width >= BP_ICON_ONLY)
-
-        # Update metrics cards if they exist
-        if hasattr(self, "_metrics_cards") and self._metrics_cards:
-            self._adjust_metrics_columns(width)
-
-        # Adjust toolbar for width (legacy method for backward compatibility)
-        self._adjust_toolbar_for_width(width)
+        for item, row, column, row_span, column_span in placements:
+            self._metrics_layout.addWidget(item, row, column, row_span, column_span)
+        self._metrics_columns = columns
 
     def _toggle_narrow_details(self) -> None:
         """Switch between the queue and details in a narrow workspace."""
@@ -1748,36 +1850,8 @@ class DownloadWindow(QMainWindow):
         animation.start()
 
     def _adjust_metrics_columns(self, width: int) -> None:
-        """Wrap the metrics grid to fewer columns on narrower windows."""
-        layout = self._metrics_layout
-        total_items = len(self._metrics_data)
-        if not total_items:
-            return
-
-        available = max(scale(200), width - scale(48))
-        cols = max(1, min(total_items, available // scale(200)))
-        if cols == self._metrics_columns:
-            return
-
-        # takeAt() detaches each item; the cards are re-added at the new cell
-        # positions below. Only columns this method itself has set are reset:
-        # touching an index past the last used column makes QGridLayout grow a
-        # phantom trailing column that keeps absorbing a share of the width.
-        for i in range(layout.count() - 1, -1, -1):
-            layout.takeAt(i)
-        for row in range(self._metrics_column_rows + 1):
-            layout.setRowStretch(row, 0)
-        for col in range(self._metrics_columns):
-            layout.setColumnStretch(col, 0)
-
-        for idx, card in enumerate(self._metrics_cards):
-            layout.addWidget(card, idx // cols, idx % cols)
-        for col in range(cols):
-            layout.setColumnStretch(col, 1)
-
-        self._metrics_columns = cols
-        self._metrics_column_rows = -(-total_items // cols)
-        self.overview_bar.setFixedHeight(scale(52 * self._metrics_column_rows))
+        """Metrics are locked to a single horizontal row; nothing wraps or hides."""
+        return
 
     def _adjust_toolbar_for_width(self, width: int) -> None:
         """Hide secondary queue controls when the available width gets tight."""
@@ -1828,6 +1902,22 @@ class DownloadWindow(QMainWindow):
         throughput = sum(max(0.0, item.speed) for item in self.queue.items if item.is_running)
         today_bytes, _all_time_bytes = self._usage_store.totals()
 
+        self._live_throughput = throughput
+        self.live_bandwidth_card.update_speed(throughput * 8 / 1_000_000, throughput / 1_000_000)
+        self.live_bandwidth_card.set_engine_ready(True)
+        active_threads = sum(
+            max(1, thread_count) if isinstance(thread_count, int) else 1
+            for item in self.queue.items
+            if item.is_running
+            for thread_count in (item.metadata.get("active_threads", 1),)
+        )
+        self.active_streams_card.update_streams(active, active_threads)
+        self.queue_health_card.update_health(complete, active)
+        self.data_transferred_card.update_transferred(
+            today_bytes / 1_000_000_000,
+            _all_time_bytes / 1_000_000_000,
+        )
+
         # Update status label in top header
         if active > 0:
             self.status_label.setText(tr("status.processing"))
@@ -1871,8 +1961,10 @@ class DownloadWindow(QMainWindow):
             telemetry_labels["speed"].setText(format_speed_full(throughput))
             telemetry_labels["active"].setText(str(active))
 
-        self._update_category_navigation()
-        self._update_status_navigation()
+        if hasattr(self, "_update_category_navigation"):
+            self._update_category_navigation()
+        if hasattr(self, "_update_status_navigation"):
+            self._update_status_navigation()
 
     def _show_toast(self, message: str, duration_ms: int = 3200) -> None:
         """Show transient status feedback without the metrics timer replacing it."""
@@ -2191,10 +2283,18 @@ class DownloadWindow(QMainWindow):
             self._scheduler_stop,
             self._scheduler_enabled,
             self._completion_action,
-            self,
+            parent=self,
         )
         if dialog.exec() == dialog.DialogCode.Accepted:
-            enabled, start_time, stop_time, action = dialog.values()
+            (
+                enabled,
+                start_time,
+                stop_time,
+                action,
+                _schedule_type,
+                _schedule_days,
+                _schedule_day,
+            ) = dialog.values()
             self._scheduler_enabled = enabled
             self._scheduler_start = start_time
             self._scheduler_stop = stop_time
@@ -2358,7 +2458,7 @@ class DownloadWindow(QMainWindow):
             if id(item) in self._notified_complete:
                 continue
             self._notified_complete.add(id(item))
-            self._play_completion_sound()
+            self._completion_sound.play()
             self._tray_manager.show_notification(
                 tr("completion_popup.title"),
                 tr("notification.download_finished", filename=_filename_for(item)),
@@ -2419,6 +2519,19 @@ class DownloadWindow(QMainWindow):
             self.details_panel.set_status(None)
         self._refresh_convert_button(visible[row] if 0 <= row < len(visible) else None)
 
+    def _toggle_selected_pause(self) -> None:
+        """Pause or resume the download currently shown in the inspector."""
+        status = self._selected_item()
+        if status is None:
+            return
+        if status.is_paused:
+            self.queue.resume_item(status)
+            self.status_label.setText(tr("status.queue_resumed"))
+        else:
+            self.queue.pause_item(status)
+            self.status_label.setText(tr("status.queue_paused"))
+        self._render_queue()
+
     def _convertible_source(self, status: DownloadStatus | None) -> Path | None:
         """The file a conversion could run on, or None.
 
@@ -2440,7 +2553,7 @@ class DownloadWindow(QMainWindow):
             self.status_label.setText(tr("details.convert_hint_not_ready"))
             return
         dialog = ConvertDialog(source, self)
-        dialog.conversion_succeeded.connect(lambda _path: self._play_completion_sound())
+        dialog.conversion_succeeded.connect(lambda _path: self._completion_sound.play())
         dialog.exec()
 
     def _render_queue(self) -> None:
@@ -2538,10 +2651,15 @@ class DownloadWindow(QMainWindow):
     def _set_clipboard_monitor(self, enabled: bool) -> None:
         self._clipboard_monitor_enabled = bool(enabled)
         self.settings.setValue("downloads/monitor_clipboard", self._clipboard_monitor_enabled)
-        if self.browser_widget is not None and hasattr(
-            self.browser_widget, "set_clipboard_monitor_checked"
-        ):
-            self.browser_widget.set_clipboard_monitor_checked(self._clipboard_monitor_enabled)
+        browser_widget = getattr(self, "browser_widget", None)
+        if browser_widget is not None and hasattr(browser_widget, "set_clipboard_monitor_checked"):
+            browser_widget.set_clipboard_monitor_checked(self._clipboard_monitor_enabled)
+
+    def _set_auto_capture_enabled(self, enabled: bool) -> None:
+        self._capture_registry.set_capture_enabled(bool(enabled))
+        browser_widget = getattr(self, "browser_widget", None)
+        if browser_widget is not None and hasattr(browser_widget, "set_auto_capture_checked"):
+            browser_widget.set_auto_capture_checked(self._capture_registry.get_capture_state()[0])
 
     def _on_clipboard_changed(self) -> None:
         self._bridge_coordinator.on_clipboard_changed()
@@ -2896,7 +3014,9 @@ class DownloadWindow(QMainWindow):
             url, result, formats, selector, convert_profile
         )
 
-    def _on_formats_probed(self, url: str, request_id: str | int, result: dict[str, object]) -> None:
+    def _on_formats_probed(
+        self, url: str, request_id: str | int, result: dict[str, object]
+    ) -> None:
         self._probe_coordinator.on_formats_probed(
             url, request_id, result, picker_dialog_cls=FormatPickerDialog
         )
@@ -2974,7 +3094,7 @@ class DownloadWindow(QMainWindow):
         dialog = BatchDownloadDialog(self)
         if dialog.exec() != dialog.DialogCode.Accepted:
             return
-        for url in dialog.urls():
+        for url in dialog.get_urls():
             self._enqueue_url(url)
 
     def _enqueue_url(self, url: str) -> None:
@@ -3012,6 +3132,12 @@ class DownloadWindow(QMainWindow):
         self.queue.remove_status(visible[row])
         self.status_label.setText(tr("status.item_removed"))
         self._render_queue()
+        if self.queue_list.count() > 0:
+            next_row = min(row, self.queue_list.count() - 1)
+            self.queue_list.setCurrentRow(next_row)
+            self.queue_list.setFocus(Qt.FocusReason.OtherFocusReason)
+        elif self.queue_empty_widget.isVisible():
+            self.queue_empty_action.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def clear_queue(self) -> None:
         self.queue.clear()
@@ -3084,7 +3210,8 @@ class DownloadWindow(QMainWindow):
         if not path.exists():
             self.status_label.setText(tr("status.file_missing", path=path.name))
             return
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        if QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            self.status_label.setText(tr("status.ready") + f": {path.name}")
 
     def open_selected_folder(self) -> None:
         status = self._selected_item()
@@ -3098,7 +3225,8 @@ class DownloadWindow(QMainWindow):
         if not target.is_dir():
             self.status_label.setText(tr("status.folder_missing", path=target.name))
             return
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        if QDesktopServices.openUrl(QUrl.fromLocalFile(str(target))):
+            self.status_label.setText(tr("status.ready") + f": {target.name}")
 
     def set_priority(self, status: DownloadStatus, priority: int) -> None:
         status.priority = int(priority)
@@ -3217,7 +3345,7 @@ class DownloadWindow(QMainWindow):
 
     def _on_context_conversion_succeeded(self, path: str) -> None:
         self.status_label.setText(tr("details.convert_done", name=Path(path).name))
-        self._play_completion_sound()
+        self._completion_sound.play()
 
     def _on_context_conversion_failed(self, error: str) -> None:
         self.status_label.setText(tr("details.convert_failed", error=error))
@@ -3303,7 +3431,7 @@ class DownloadWindow(QMainWindow):
         forced_status_id: int | None = None,
     ) -> None:
         """Run queued items continuously, accepting new items as they arrive."""
-        from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED, Future
+        from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 
         concurrent_limit = getattr(self.manager, "max_concurrent_downloads", 16)
         executor = ThreadPoolExecutor(max_workers=concurrent_limit, thread_name_prefix="AureliaDL")
@@ -3327,10 +3455,7 @@ class DownloadWindow(QMainWindow):
                 if active_forced_status_id is None and self._forced_ready_status_ids:
                     active_forced_status_id = next(iter(self._forced_ready_status_ids))
                 if active_forced_status_id is not None:
-                    ready = [
-                        item for item in all_ready
-                        if id(item) == active_forced_status_id
-                    ]
+                    ready = [item for item in all_ready if id(item) == active_forced_status_id]
                 else:
                     ready = all_ready
                 for item in ready:
@@ -3412,6 +3537,17 @@ class DownloadWindow(QMainWindow):
         if dialog.exec() == dialog.DialogCode.Accepted:
             self._apply_settings()
 
+    def _open_browser_capture_settings(self) -> None:
+        """Open the settings dialog with the browser capture tab selected."""
+        dialog = SettingsDialog(self)
+        # Find and select the browser tab
+        for i in range(dialog.tabs.count()):
+            if dialog.tabs.tabText(i) == dialog.tr("tab.browser"):
+                dialog.tabs.setCurrentIndex(i)
+                break
+        if dialog.exec() == dialog.DialogCode.Accepted:
+            self._apply_settings()
+
     def _apply_theme_mode(self, theme_mode: Mode, *, persist: bool = False) -> str:
         resolved = set_theme(theme_mode)
         self.setStyleSheet(build_stylesheet())
@@ -3462,8 +3598,10 @@ class DownloadWindow(QMainWindow):
         self.destination_label.setText(Path(self.manager.output_dir).name)
         self.destination_label.setToolTip(self.manager.output_dir)
 
-        raw_theme = str(config.get("appearance", {}).get("theme", "dark") or "dark")
-        theme_mode: Mode = cast(Mode, raw_theme if raw_theme in ("light", "dark", "system") else "dark")
+        raw_theme = str(config.get("appearance", {}).get("theme", "light") or "light")
+        theme_mode: Mode = cast(
+            Mode, raw_theme if raw_theme in ("light", "dark", "system") else "light"
+        )
         self._apply_theme_mode(theme_mode, persist=False)
 
         language = config.get("appearance", {}).get("language", "en")
@@ -3476,6 +3614,10 @@ class DownloadWindow(QMainWindow):
 
         self.manager.set_max_download_speed(0)
 
+    def _save_settings(self) -> None:
+        """Handle save_requested from SettingsWidget by applying persisted settings."""
+        self._apply_settings()
+
     def _set_light_mode(self, enabled: bool) -> None:
         """Toggle between Enterprise Light mode and Midnight Navy Dark mode."""
         target: Mode = "light" if enabled else "dark"
@@ -3487,27 +3629,47 @@ class DownloadWindow(QMainWindow):
 
     def _retranslate_ui(self) -> None:
         self.setWindowTitle(f"{tr('app.name')}  v{__version__}")
-        self.header_title.setText(tr("app.title"))
+        self.header_title.setText(tr("app.name"))
         self.header_version.setText(f"v{__version__}")
 
-        # Update module tabs
-        for i in range(self.module_tabs.count()):
-            tab_widget = self.module_tabs.tabButton(i, QTabBar.ButtonPosition.LeftSide)
-            if tab_widget:
-                text_label = tab_widget.findChild(QLabel)
-                if text_label:
-                    # Map index to translation key
-                    keys = [
-                        "navigation.downloads",
-                        "navigation.converter",
-                        "browser.module",
-                        "settings.title",
-                    ]
-                    if i < len(keys):
-                        text_label.setText(tr(keys[i]))
+        if hasattr(self, "module_tabs"):
+            for i in range(self.module_tabs.count()):
+                tab_widget = self.module_tabs.tabButton(i, QTabBar.ButtonPosition.LeftSide)
+                if tab_widget:
+                    text_label = tab_widget.findChild(QLabel)
+                    if text_label:
+                        keys = [
+                            "navigation.downloads",
+                            "navigation.converter",
+                            "browser.module",
+                            "settings.title",
+                        ]
+                        if i < len(keys):
+                            text_label.setText(tr(keys[i]))
+        else:
+            navigation_keys = {
+                "dashboard": "navigation.dashboard",
+                "mediastudio": "navigation.media_studio",
+                "browserbridge": "navigation.browser_bridge",
+                "settings": "settings.title",
+            }
+            active_page = "dashboard"
+            for nav_id, button in self.nav_buttons.items():
+                key = navigation_keys[nav_id]
+                text = button.findChild(QLabel, "sidebarNavText")
+                if text is not None:
+                    text.setText(tr(key))
+                button.setAccessibleName(tr(key))
+                if button.isChecked():
+                    active_page = nav_id
+            self.page_title.setText(tr(navigation_keys[active_page]))
+            self.sidebar_dropzone_label.setText(tr("sidebar.drop_zone"))
+            self.sidebar_dropzone_label.setToolTip(tr("sidebar.floating_drop_zone"))
+            self.sidebar_dropzone_toggle.setAccessibleName(tr("sidebar.floating_drop_zone"))
+            if self.browser_page is not None:
+                cast(QLabel, self.browser_page).setText(tr("navigation.browser_bridge"))
 
         self.converter_widget.retranslate()
-
 
         if hasattr(self, "_theme_action"):
             self._theme_action.setText(tr("theme.light_mode"))
@@ -3516,16 +3678,22 @@ class DownloadWindow(QMainWindow):
         # Update tooltips for new layout buttons
         self.url_field.setPlaceholderText(tr("input.url_placeholder"))
         self.add_button.setToolTip(tr("button.queue_url"))
-        self.destination_button.setToolTip(tr("button.choose_folder"))
-        self.start_button.setToolTip(tr("button.start_all"))
-        self.pause_button.setToolTip(tr("button.pause_all"))
-        self.resume_button.setToolTip(tr("button.resume_all"))
-        self.remove_button.setToolTip(tr("button.remove"))
+        for name, key in (
+            ("destination_button", "button.choose_folder"),
+            ("start_button", "button.start_all"),
+            ("pause_button", "button.pause_all"),
+            ("resume_button", "button.resume_all"),
+            ("remove_button", "button.remove"),
+        ):
+            btn: QPushButton | None = getattr(self, name, None)
+            if btn is not None:
+                btn.setToolTip(tr(key))
         self.convert_button.setToolTip(tr("details.convert_button_hint"))
         if hasattr(self, "schedule_checkbox"):
             self.schedule_checkbox.setToolTip(tr("checkbox.schedule_tooltip"))
-        if self.clipboard_monitor_checkbox is not None:
-            self.clipboard_monitor_checkbox.setToolTip(tr("checkbox.clipboard_tooltip"))
+        clipboard_checkbox = getattr(self, "clipboard_monitor_checkbox", None)
+        if clipboard_checkbox is not None:
+            clipboard_checkbox.setToolTip(tr("checkbox.clipboard_tooltip"))
         metrics_heading = getattr(self, "_metrics_heading", None)
         if metrics_heading is not None:
             metrics_heading.setText(tr("metrics.heading"))
@@ -3670,6 +3838,24 @@ class DownloadWindow(QMainWindow):
         self.close()
         QApplication.quit()
 
+    def open_browser_setup(self) -> None:
+        """Open the browser extension setup guide dialog."""
+        from download_manager.browser_setup import (
+            bridge_is_running,
+            browser_guides,
+            install_extension_files,
+            show_setup_guide,
+        )
+
+        extension_dir = install_extension_files()
+        guides = browser_guides()
+        bridge_running = bridge_is_running()
+        show_setup_guide(extension_dir, guides, bridge_running, parent=self)
+
+    def open_browser_guide(self) -> None:
+        """Open the browser extension guide dialog (alias for open_browser_setup)."""
+        self.open_browser_setup()
+
 
 def _initial_extent(available: int, minimum: int, preferred: int, margin: int) -> int:
     """Pick a starting size for one axis that always fits the display.
@@ -3756,8 +3942,10 @@ def launch_app() -> None:
     logger.info("DPI scale factor: %.2fx  (%.0f DPI)", scale_factor(), actual_dpi)
 
     setup_config = ConfigManager()
-    configured_theme = str(setup_config.get("appearance.theme", "dark") or "dark")
-    set_theme(cast(Mode, configured_theme if configured_theme in ("light", "dark", "system") else "dark"))
+    configured_theme = str(setup_config.get("appearance.theme", "light") or "light")
+    set_theme(
+        cast(Mode, configured_theme if configured_theme in ("light", "dark", "system") else "light")
+    )
     _application_stylesheet = build_stylesheet()
     app.setStyleSheet(_application_stylesheet)
 

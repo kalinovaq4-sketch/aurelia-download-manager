@@ -29,22 +29,20 @@ import os
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Any
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer
 from PySide6.QtWidgets import QApplication
 
-from download_manager.browser_setup import bridge_is_running, start_background_bridge
 from download_manager.capture_inbox import DialogRequest, drain_dialog_requests
 from download_manager.categories import category_directory, category_for_url
 from download_manager.filename import filename_from_url, sanitize_filename
 from download_manager.i18n import tr
 from download_manager.url_validation import validate_url
 
-if TYPE_CHECKING:
+if False:
     from download_manager.models import DownloadStatus
-    from download_manager.ui.main_window import DownloadWindow
 
 logger = logging.getLogger(__name__)
 
@@ -55,10 +53,10 @@ BRIDGE_RESTART_ATTEMPTS = 3
 class BridgeCoordinator(QObject):
     """Manages browser bridge health checks, capture inbox, dialog requests, and clipboard."""
 
-    def __init__(self, window: DownloadWindow) -> None:
+    def __init__(self, window: Any) -> None:
         super().__init__(window)
         self._window = window
-        self._bridge_misses = 0
+        window._bridge_misses = 0
         self._bridge_check_lock = threading.Lock()
         self._dialog_watcher: QFileSystemWatcher | None = None
 
@@ -96,14 +94,15 @@ class BridgeCoordinator(QObject):
             logger.warning("Could not start browser bridge watchdog check: %s", exc)
 
     def ensure_bridge(self) -> None:
-        if bridge_is_running(timeout=BRIDGE_PROBE_TIMEOUT_SECONDS):
-            self._bridge_misses = 0
+        window = self._window
+        if window._bridge_is_running(timeout=BRIDGE_PROBE_TIMEOUT_SECONDS):
+            window._bridge_misses = 0
             return
-        self._bridge_misses += 1
-        if self._bridge_misses > BRIDGE_RESTART_ATTEMPTS:
+        window._bridge_misses += 1
+        if window._bridge_misses > BRIDGE_RESTART_ATTEMPTS:
             return
         logger.info("Capture bridge did not answer; starting it again")
-        start_background_bridge()
+        window._start_background_bridge()
 
     def on_dialog_request(self, path: str) -> None:
         """Handle immediate IDM-style dialog requests written by the browser extension."""
@@ -131,9 +130,7 @@ class BridgeCoordinator(QObject):
         title = request.title or "Video"
         safe_title = sanitize_filename(title)
         ext = request.ext or (".mp4" if request.has_video else ".mp3")
-        filename = (
-            safe_title if safe_title.lower().endswith(ext.lower()) else f"{safe_title}{ext}"
-        )
+        filename = safe_title if safe_title.lower().endswith(ext.lower()) else f"{safe_title}{ext}"
 
         category = "Music" if not request.has_video else "Video"
         category_directory(Path(self._window.manager.output_dir), category)
@@ -291,9 +288,7 @@ class BridgeCoordinator(QObject):
             ):
                 continue
             try:
-                window.queue.add_url(
-                    candidate, scheduled_at=scheduled_at, auto_start=auto_start
-                )
+                window.queue.add_url(candidate, scheduled_at=scheduled_at, auto_start=auto_start)
             except ValueError:
                 continue
             queued += 1

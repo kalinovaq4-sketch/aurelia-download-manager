@@ -47,7 +47,7 @@ class QueueConfig:
 
 @dataclass(frozen=True)
 class UIConfig:
-    theme: str = "dark"
+    theme: str = "light"
     language: str = "en"
     minimize_to_tray: bool = True
     close_to_tray: bool = False

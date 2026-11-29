@@ -295,9 +295,7 @@ def _pending_files(directory: Path, prefix: str, suffix: str) -> list[Path]:
         names = sorted(
             entry.name
             for entry in os.scandir(directory)
-            if entry.is_file()
-            and entry.name.startswith(prefix)
-            and entry.name.endswith(suffix)
+            if entry.is_file() and entry.name.startswith(prefix) and entry.name.endswith(suffix)
         )
     except OSError as exc:
         logger.warning("Could not read directory %s: %s", directory, exc)

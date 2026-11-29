@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 try:
     import shiboken6
 except ImportError:  # pragma: no cover - shiboken6 is always present with PySide6
-    shiboken6 = None
+    shiboken6: Any = None  # type: ignore[no-redef]
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
@@ -111,13 +112,13 @@ class ConverterViewModel(BaseViewModel):
     def _execute_conversion(self, task: ConversionTask, audio_bitrate: str) -> None:
         import threading
 
-        def run_in_thread():
+        def run_in_thread() -> None:
             try:
                 from download_manager.core.cancel_token import CancelToken
 
                 cancel_token = CancelToken()
 
-                def progress_callback(fraction: float):
+                def progress_callback(fraction: float) -> None:
                     task.progress = fraction
                     self.tasks_changed.emit()
 

@@ -402,9 +402,14 @@ class WindowPopupWiringTests(unittest.TestCase):
         self.window = DownloadWindow(queue_path=os.path.join(self.directory.name, "queue.json"))
         # These tests are about the panel's wiring, not about transfer policy, and
         # an automatic start would put a real request on the wire.
-        self.window.config_manager = cast(Any, _StubConfig({
-            "features.auto_start_downloads": False,
-        }))
+        self.window.config_manager = cast(
+            Any,
+            _StubConfig(
+                {
+                    "features.auto_start_downloads": False,
+                }
+            ),
+        )
         self.addCleanup(self.window.close)
 
     def test_no_panel_before_a_download_is_queued(self):

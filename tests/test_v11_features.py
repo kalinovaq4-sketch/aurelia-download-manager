@@ -37,7 +37,9 @@ class ConverterWidgetTests(unittest.TestCase):
             self.addCleanup(widget.close)
             widget._on_success(str(output))
 
-            with patch("download_manager.ui.converter_widget.os.startfile", create=True) as startfile:
+            with patch(
+                "download_manager.ui.converter_widget.os.startfile", create=True
+            ) as startfile:
                 widget.open_output_folder()
 
             startfile.assert_called_once_with(str(output.parent))
@@ -173,12 +175,18 @@ class WorkspaceAndSettingsTests(unittest.TestCase):
         self.window = DownloadWindow(queue_path=Path(self.directory.name) / "queue.json")
         self.addCleanup(self.window.close)
 
-    def test_sidebar_switches_between_downloads_and_converter(self) -> None:
-        self.assertEqual(self.window.workspace_stack.currentWidget(), self.window.queue_page)
+    def test_top_bar_switches_between_downloads_and_converter(self) -> None:
+        self.assertIs(
+            self.window.workspace_stack.currentWidget(),
+            self.window.dashboard_scroll,
+        )
         self.window.converter_nav_button.click()
         self.assertIs(self.window.workspace_stack.currentWidget(), self.window.converter_widget)
         self.window.downloads_nav_button.click()
-        self.assertEqual(self.window.workspace_stack.currentWidget(), self.window.queue_page)
+        self.assertIs(
+            self.window.workspace_stack.currentWidget(),
+            self.window.dashboard_scroll,
+        )
 
     def test_completion_sound_is_enabled_by_default_and_persisted(self) -> None:
         with patch.object(

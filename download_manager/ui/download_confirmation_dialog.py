@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -25,10 +26,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from download_manager.categories import category_directory, normalize_category
+from download_manager.categories import MEDIA_HOSTNAMES, category_directory, normalize_category
 from download_manager.filename import sanitize_filename
 from download_manager.i18n import tr
 from download_manager.progress import format_bytes
+from download_manager.services import FormatProber, MediaExtractor
+from download_manager.ui.format_dialog import FormatPickerDialog, FormatProbingDialog
 from download_manager.ui.theme import fit_dialog_to_screen, icon_path, scale
 
 
@@ -63,6 +66,12 @@ class DownloadConfirmationDialog(QDialog):
         self._initial_directory = Path(directory).expanduser()
         self._initial_filename = Path(filename).name
         self._fade_animation: QPropertyAnimation | None = None
+
+        # Media format selection
+        self._is_media_url = self._check_media_url(url)
+        self._selected_format_selector = ""
+        self._selected_format_target = ""
+        self._selected_format_quality = ""
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -133,6 +142,20 @@ class DownloadConfirmationDialog(QDialog):
         metadata_grid.addRow(tr("confirmation.file_size"), self.size_label)
         metadata_grid.addRow(tr("confirmation.resume"), self.resume_label)
         content_layout.addWidget(metadata_frame)
+
+        # Format selection row for media URLs
+        if self._is_media_url:
+            self.format_button = QPushButton(tr("format.title"))
+            self.format_button.setObjectName("confirmationFormatButton")
+            self.format_button.setIcon(QIcon(icon_path("settings")))
+            self.format_button.setToolTip(tr("context.select_format"))
+            self.format_button.clicked.connect(self._open_format_picker)
+            format_row = QHBoxLayout()
+            format_row.addWidget(self.format_button)
+            format_row.addStretch(1)
+            format_widget = QWidget()
+            format_widget.setLayout(format_row)
+            content_layout.addWidget(format_widget)
 
         form = QFormLayout()
         form.setVerticalSpacing(scale(10))
@@ -398,3 +421,107 @@ class DownloadConfirmationDialog(QDialog):
         self._fade_animation.setEndValue(1.0)
         self._fade_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._fade_animation.start()
+
+    def _check_media_url(self, url: str) -> bool:
+        """Check if the URL is from a known media hosting site."""
+        from urllib.parse import urlsplit
+
+        hostname = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+        return any(
+            hostname == domain or hostname.endswith("." + domain) for domain in MEDIA_HOSTNAMES
+        )
+
+    def _open_format_picker(self) -> None:
+        """Open the format picker dialog for media URLs."""
+        # Import here to avoid circular imports
+        from download_manager.config_models import YtDlpConfig
+
+        # Create minimal configs for format probing
+        yt_dlp_config = YtDlpConfig()
+
+        # Create media extractor and format prober
+        media_extractor = MediaExtractor(yt_dlp_config)
+        format_prober = FormatProber(media_extractor)
+
+        # Show probing dialog
+        probing_dialog = FormatProbingDialog(self)
+        probing_dialog.cancelled.connect(lambda: None)
+
+        def do_probe() -> None:
+            import asyncio
+
+            try:
+                formats = asyncio.run(format_prober.probe(self.url))
+                probing_dialog.accept()
+                if formats and formats.formats:
+                    # Check if any format has video
+                    has_video = any(f.has_video for f in formats.formats)
+                    # Convert FormatChoice to dict for FormatPickerDialog
+                    format_dicts: list[dict[str, object]] = [
+                        {
+                            "selector": f.selector,
+                            "label": f.label,
+                            "ext": f.ext,
+                            "height": f.height,
+                            "vcodec": f.vcodec,
+                            "acodec": f.acodec,
+                            "has_video": f.has_video,
+                            "filesize": f.filesize,
+                            "size_is_approximate": f.size_is_approximate,
+                            "compatible": f.compatible,
+                        }
+                        for f in formats.formats
+                    ]
+                    picker = FormatPickerDialog(
+                        title=tr("format.title"),
+                        formats=format_dicts,
+                        parent=self,
+                        has_video=has_video,
+                    )
+                    if picker.exec() == QDialog.DialogCode.Accepted:
+                        self._selected_format_selector = picker.selected_selector()
+                        self._selected_format_target = picker.selected_target()
+                        self._selected_format_quality = picker.selected_quality()
+                        # Update button text to show selection
+                        if self._selected_format_selector:
+                            self.format_button.setText(
+                                tr("format.title") + f": {self._selected_format_selector}"
+                            )
+                        else:
+                            self.format_button.setText(
+                                tr("format.title") + f": {tr('format.automatic')}"
+                            )
+                else:
+                    QMessageBox.warning(
+                        self,
+                        tr("format.probe_failed", error="No formats found"),
+                        tr("format.probe_failed", error="Could not read available qualities"),
+                    )
+            except Exception as e:
+                probing_dialog.reject()
+                QMessageBox.warning(
+                    self,
+                    tr("format.probe_failed", error=str(e)),
+                    tr("format.probe_failed", error="Could not read available qualities"),
+                )
+
+        # Run probe in background
+        from PySide6.QtCore import QTimer
+
+        QTimer.singleShot(100, do_probe)
+        probing_dialog.exec()
+
+    @property
+    def format_selector(self) -> str:
+        """Return the selected yt-dlp format selector."""
+        return self._selected_format_selector
+
+    @property
+    def format_target(self) -> str:
+        """Return the selected output format target."""
+        return self._selected_format_target
+
+    @property
+    def format_quality(self) -> str:
+        """Return the selected audio quality/bitrate."""
+        return self._selected_format_quality

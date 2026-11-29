@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent, QFont, QResizeEvent
 from PySide6.QtWidgets import (
-    QBoxLayout,
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -15,12 +15,14 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -60,7 +62,7 @@ CATEGORY_FOLDERS = {
 #: Each entry is (display label, file extension). Categories are strictly
 #: separated — Audio never lists video/image items and vice-versa.
 AUDIO_CATALOG: tuple[tuple[str, str], ...] = (
-    ("MP3 (.mp3) — Universal Audio (Woofer & Car Radio Ready)", ".mp3"),
+    ("MP3 (.mp3) — Universal Audio", ".mp3"),
     ("WAV (.wav) — Uncompressed Lossless PCM", ".wav"),
     ("AAC (.aac) — Advanced Audio Coding", ".aac"),
     ("M4A (.m4a) — Apple / Mobile AAC Audio", ".m4a"),
@@ -159,7 +161,7 @@ AUDIO_BITRATE_CHOICES: dict[str, tuple[str, ...]] = {
 
 #: Default bitrate offered for each lossy audio format.
 AUDIO_DEFAULT_BITRATE: dict[str, str] = {
-    ".mp3": "192k",
+    ".mp3": "320k",
     ".aac": "192k",
     ".m4a": "192k",
     ".ogg": "128k",
@@ -407,19 +409,38 @@ class BatchItemWidget(QWidget):
         super().__init__(parent)
         self.source = source
         self.target = target
-        self.setMinimumHeight(scale(36))
+        self.setMinimumHeight(scale(44))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(scale(10), scale(8), scale(10), scale(8))
+        layout.setContentsMargins(scale(8), scale(5), scale(8), scale(5))
         layout.setSpacing(scale(10))
+
+        self.file_icon = QLabel()
+        self.file_icon.setFixedSize(scale(22), scale(22))
+        suffix = source.suffix.lower()
+        if suffix in AUDIO_EXTENSIONS:
+            icon_kind = QStyle.StandardPixmap.SP_MediaVolume
+        elif suffix in CATEGORY_FORMATS["Image"]:
+            icon_kind = QStyle.StandardPixmap.SP_FileDialogContentsView
+        else:
+            icon_kind = QStyle.StandardPixmap.SP_FileIcon
+        icon = QApplication.style().standardIcon(icon_kind)
+        self.file_icon.setPixmap(icon.pixmap(scale(20), scale(20)))
+        self.file_icon.setAccessibleName(f"{suffix.lstrip('.').upper()} file")
 
         self.name_label = QLabel(source.name)
         self.name_label.setObjectName("batchItemName")
-        self.name_label.setWordWrap(True)
+        self.name_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.name_label.setToolTip(source.name)
 
         self.info_label = QLabel(f"{source.suffix.upper()} -> {target.suffix.upper()}")
         self.info_label.setObjectName("batchItemInfo")
+        name_column = QVBoxLayout()
+        name_column.setContentsMargins(0, 0, 0, 0)
+        name_column.setSpacing(scale(1))
+        name_column.addWidget(self.name_label)
+        name_column.addWidget(self.info_label)
 
         self.progress = QProgressBar()
         self.progress.setObjectName("batchItemProgress")
@@ -431,12 +452,27 @@ class BatchItemWidget(QWidget):
 
         self.status_label = QLabel(tr("converter.batch_pending"))
         self.status_label.setObjectName("batchItemStatus")
-        self.status_label.setWordWrap(True)
+        self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_state = "queued"
+        self.status_label.setProperty("state", self.status_state)
 
-        layout.addWidget(self.name_label, 1)
-        layout.addWidget(self.info_label)
-        layout.addWidget(self.progress, 1)
+        self.remove_button = QPushButton("...")
+        self.remove_button.setAccessibleName(tr("converter.remove_file"))
+        self.remove_button.setToolTip(tr("converter.remove_file"))
+        self.remove_button.setFixedSize(scale(30), scale(30))
+
+        layout.addWidget(self.file_icon)
+        layout.addLayout(name_column, 2)
+        layout.addWidget(self.progress, 3)
         layout.addWidget(self.status_label)
+        layout.addWidget(self.remove_button)
+
+    def set_status(self, text: str, state: str) -> None:
+        self.status_label.setText(text)
+        self.status_state = state
+        self.status_label.setProperty("state", state)
+        self.status_label.style().unpolish(self.status_label)
+        self.status_label.style().polish(self.status_label)
 
 
 class MediaConverterWidget(QWidget):
@@ -464,8 +500,8 @@ class MediaConverterWidget(QWidget):
         # Root canvas — light background, generously spaced.
         # ------------------------------------------------------------------
         root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(scale(32), scale(28), scale(32), scale(28))
-        root_layout.setSpacing(scale(20))
+        root_layout.setContentsMargins(scale(32), scale(28), scale(32), scale(18))
+        root_layout.setSpacing(scale(12))
 
         # ------------------------------------------------------------------
         # Clean top section header — zero clipping.
@@ -487,29 +523,40 @@ class MediaConverterWidget(QWidget):
         self.description_label = intro
         header_layout.addWidget(intro)
 
+        header_card.setVisible(False)
         root_layout.addWidget(header_card)
 
         # ------------------------------------------------------------------
-        # Main 2-column workspace.
+        # Two-band workspace: drop/settings above, queue/presets below.
         # ------------------------------------------------------------------
-        workspace = QHBoxLayout()
+        workspace = QVBoxLayout()
         workspace.setSpacing(scale(16))
         self._workspace_layout = workspace
+        top_row = QHBoxLayout()
+        top_row.setSpacing(scale(16))
+        bottom_row = QHBoxLayout()
+        bottom_row.setSpacing(scale(16))
+        self._top_row_layout = top_row
+        self._bottom_row_layout = bottom_row
+        workspace.addLayout(top_row, 48)
+        workspace.addLayout(bottom_row, 52)
 
-        # Left card — File Drop Zone & Batch Queue (58%).
+        # File drop zone — top left.
         left_card = QFrame()
         left_card.setObjectName("converterLeftCard")
+        left_card.setMinimumWidth(scale(520))
         left_layout = QVBoxLayout(left_card)
-        left_layout.setContentsMargins(scale(16), scale(16), scale(16), scale(16))
-        left_layout.setSpacing(scale(12))
+        left_layout.setContentsMargins(scale(12), scale(12), scale(12), scale(12))
+        left_layout.setSpacing(scale(8))
 
         self.drop_area = FileDropFrame()
         self.drop_area.setObjectName("converterDropArea")
-        self.drop_area.setMinimumHeight(scale(105))
-        self.drop_area.setMaximumHeight(scale(125))
+        self.drop_area.setAccessibleName(tr("converter.drop_prompt"))
+        self.drop_area.setMinimumHeight(scale(250))
+        self.drop_area.setMaximumHeight(scale(260))
         self.drop_area.path_dropped.connect(self._on_files_dropped)
         drop_inner = QVBoxLayout(self.drop_area)
-        drop_inner.setContentsMargins(scale(20), scale(24), scale(20), scale(24))
+        drop_inner.setContentsMargins(scale(20), scale(40), scale(20), scale(40))
         drop_inner.setSpacing(scale(10))
         self.source_label = QLabel(tr("converter.drop_prompt"))
         self.source_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -517,42 +564,106 @@ class MediaConverterWidget(QWidget):
         self.source_label.setObjectName("converterDropLabel")
         drop_inner.addWidget(self.source_label)
         self.browse_button = QPushButton(tr("converter.browse"))
+        self.browse_button.setAccessibleName(tr("converter.browse"))
         self.browse_button.clicked.connect(self.browse_files)
         drop_inner.addWidget(self.browse_button, 0, Qt.AlignmentFlag.AlignHCenter)
         left_layout.addWidget(self.drop_area)
+        top_row.addWidget(left_card, 68)
+        self.left_card = left_card
 
+        # Batch queue — lower left.
         batch_card = QFrame()
         batch_card.setObjectName("converterBatchCard")
         batch_layout = QVBoxLayout(batch_card)
         batch_layout.setContentsMargins(scale(12), scale(12), scale(12), scale(12))
         batch_layout.setSpacing(scale(10))
 
-        batch_header = QHBoxLayout()
-        batch_header.setSpacing(scale(8))
+        batch_header = QGridLayout()
+        batch_header.setHorizontalSpacing(scale(6))
+        batch_header.setVerticalSpacing(scale(8))
         batch_heading = QLabel(tr("converter.batch_heading"))
-        batch_heading.setObjectName("panelSubheading")
-        batch_header.addWidget(batch_heading)
-        batch_header.addStretch(1)
+        batch_heading.setObjectName("converterBatchTitle")
+        batch_heading.setFont(QFont("Segoe UI", scale(14), QFont.Weight.Bold))
+        batch_heading.setMinimumWidth(0)
+        batch_heading.setWordWrap(False)
+        batch_heading.setSizePolicy(QSizePolicy.Policy.MinimumExpanding, QSizePolicy.Policy.Fixed)
+        batch_heading.setTextFormat(Qt.TextFormat.PlainText)
+        batch_header.addWidget(batch_heading, 0, 0, 1, 6)
+        self.batch_heading = batch_heading
+        self._batch_heading_full_text = tr("converter.batch_heading")
+
+        self.batch_filter_buttons: dict[int, QPushButton] = {}
+        for index, label in enumerate(
+            (
+                tr("filter.all"),
+                tr("filter.active"),
+                tr("filter.queued"),
+                tr("filter.complete"),
+                tr("filter.failed"),
+            )
+        ):
+            pill = QPushButton(label)
+            pill.setObjectName(f"converterFilter{index}")
+            pill.setProperty("class", "batchFilterPill")
+            pill.setCheckable(True)
+            pill.setFixedHeight(scale(32))
+            pill.setFixedWidth(scale(42 if index == 0 else 58 if index in (1, 2, 4) else 82))
+            pill.setAccessibleName(label)
+            pill.clicked.connect(
+                lambda _checked=False, selected=index: self._select_batch_filter(selected)
+            )
+            batch_header.addWidget(pill, 1, index)
+            self.batch_filter_buttons[index] = pill
+
+        self.batch_search = QLineEdit()
+        self.batch_search.setObjectName("converterBatchSearch")
+        self.batch_search.setPlaceholderText(tr("converter.search"))
+        self.batch_search.setAccessibleName(tr("converter.search"))
+        self.batch_search.setClearButtonEnabled(True)
+        self.batch_search.setFixedHeight(scale(32))
+        self.batch_search.setMinimumWidth(scale(120))
+        self.batch_search.setMaximumWidth(scale(195))
+        self.batch_search.textChanged.connect(self._apply_batch_filter)
+        batch_header.addWidget(self.batch_search, 1, 5)
+        batch_header.setColumnStretch(5, 1)
+        self._batch_header_layout = batch_header
+
         self.add_files_button = QPushButton(tr("converter.add_files"))
         self.add_files_button.setProperty("class", "proButtonSecondary")
         self.add_files_button.clicked.connect(self.browse_files_multi)
         self.clear_batch_button = QPushButton(tr("converter.clear_batch"))
         self.clear_batch_button.setProperty("class", "proButtonSecondary")
         self.clear_batch_button.clicked.connect(self.clear_batch)
-        batch_header.addWidget(self.add_files_button)
-        batch_header.addWidget(self.clear_batch_button)
+        self.add_files_button.setVisible(False)
+        self.clear_batch_button.setVisible(False)
         batch_layout.addLayout(batch_header)
 
         self.batch_list = QListWidget()
         self.batch_list.setObjectName("converterBatchList")
+        self.batch_list.setAccessibleName(tr("converter.batch_heading"))
         self.batch_list.setMinimumHeight(scale(160))
         self.batch_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.batch_list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.batch_list.setSpacing(scale(2))
         self.batch_list.setUniformItemSizes(True)
+        columns = QHBoxLayout()
+        columns.setContentsMargins(scale(40), 0, scale(42), 0)
+        columns.setSpacing(scale(10))
+        name_column_heading = QLabel(f"{tr('converter.column_name')} ↑")
+        name_column_heading.setObjectName("converterColumnHeading")
+        progress_column_heading = QLabel(tr("converter.column_progress"))
+        progress_column_heading.setObjectName("converterColumnHeading")
+        status_column_heading = QLabel(tr("converter.column_status"))
+        status_column_heading.setObjectName("converterColumnHeading")
+        columns.addWidget(name_column_heading, 2)
+        columns.addWidget(progress_column_heading, 3)
+        columns.addWidget(status_column_heading)
+        columns.addSpacing(scale(30))
+        batch_layout.addLayout(columns)
         batch_layout.addWidget(self.batch_list, 1)
-        left_layout.addWidget(batch_card, 1)
-        workspace.addWidget(left_card, 58)
+        bottom_row.addWidget(batch_card, 72)
+        self.batch_card = batch_card
+        self._select_batch_filter(0)
 
         # Legacy controls kept as hidden attributes for API compatibility. The
         # single visible "Convert All" lives in the footer; these never show so
@@ -569,22 +680,25 @@ class MediaConverterWidget(QWidget):
         self.convert_selected_button.hide()
         # Kept visible in the footer so a finished batch can still reveal its
         # output folder.
-        self.open_folder_button = QPushButton(tr("converter.open_output_folder"))
+        self.open_folder_button = QPushButton(tr("converter.open_output_folder_button"))
         self.open_folder_button.setProperty("class", "proButtonSecondary")
         self.open_folder_button.setEnabled(False)
         self.open_folder_button.clicked.connect(self.open_output_folder)
 
-        # Right card — Target Format, Quality & Quick Presets (42%), wrapped in a
-        # borderless scroll area so nothing clips on 720p/768p laptops.
+        # Conversion settings — top right.
         right_card = QFrame()
         right_card.setObjectName("converterRightCard")
+        right_card.setMinimumWidth(scale(320))
+        right_card.setMaximumWidth(scale(420))
         right_layout = QVBoxLayout(right_card)
-        right_layout.setContentsMargins(scale(16), scale(16), scale(16), scale(16))
-        right_layout.setSpacing(scale(12))
+        right_layout.setContentsMargins(scale(16), scale(12), scale(16), scale(12))
+        right_layout.setSpacing(scale(8))
 
-        category_heading = QLabel(tr("converter.category"))
-        category_heading.setObjectName("panelSubheading")
-        right_layout.addWidget(category_heading)
+        settings_heading = QLabel(tr("converter.selector_heading"))
+        settings_heading.setObjectName("converterSettingsTitle")
+        settings_heading.setFont(QFont("Segoe UI", scale(16), QFont.Weight.Bold))
+        settings_heading.setContentsMargins(0, 0, 0, 0)
+        right_layout.addWidget(settings_heading)
 
         category_row = QHBoxLayout()
         category_row.setSpacing(scale(8))
@@ -619,8 +733,8 @@ class MediaConverterWidget(QWidget):
         selector_card = QFrame()
         selector_card.setObjectName("converterSelectorCard")
         selector_layout = QVBoxLayout(selector_card)
-        selector_layout.setContentsMargins(scale(14), scale(12), scale(14), scale(12))
-        selector_layout.setSpacing(scale(10))
+        selector_layout.setContentsMargins(0, 0, 0, 0)
+        selector_layout.setSpacing(scale(8))
 
         target_label = QLabel(tr("converter.format"))
         target_label.setObjectName("panelSubheading")
@@ -629,6 +743,7 @@ class MediaConverterWidget(QWidget):
         self.target_format_combo.setAccessibleName(tr("converter.format"))
         target_label.setBuddy(self.target_format_combo)
         self.target_format_combo.setMinimumHeight(scale(36))
+        self.target_format_combo.currentIndexChanged.connect(self._on_target_format_changed)
         self._populate_target_formats("Audio")
 
         self.quality_label = QLabel(tr("converter.quality"))
@@ -638,25 +753,21 @@ class MediaConverterWidget(QWidget):
         self.quality_label.setBuddy(self.quality_combo)
         self.quality_combo.setMinimumHeight(scale(36))
 
-        # Target Format (62%) and Quality (38%) share one row to save vertical
-        # height so the whole panel fits on 720p/768p laptops without scrolling.
-        target_quality_row = QHBoxLayout()
-        target_quality_row.setSpacing(scale(10))
-        target_col = QVBoxLayout()
-        target_col.setSpacing(scale(6))
-        target_col.addWidget(target_label)
-        target_col.addWidget(self.target_format_combo)
-        quality_col = QVBoxLayout()
-        quality_col.setSpacing(scale(6))
-        quality_col.addWidget(self.quality_label)
-        quality_col.addWidget(self.quality_combo)
-        target_quality_row.addLayout(target_col, 62)
-        target_quality_row.addLayout(quality_col, 38)
-        selector_layout.addLayout(target_quality_row)
+        target_layout = QVBoxLayout()
+        target_layout.setSpacing(scale(6))
+        target_layout.addWidget(target_label)
+        target_layout.addWidget(self.target_format_combo)
+        selector_layout.addLayout(target_layout)
+
+        quality_layout = QVBoxLayout()
+        quality_layout.setSpacing(scale(6))
+        quality_layout.addWidget(self.quality_label)
+        quality_layout.addWidget(self.quality_combo)
+        selector_layout.addLayout(quality_layout)
 
         self.normalize_checkbox = QCheckBox(tr("converter.normalize_volume"))
         self.normalize_checkbox.setObjectName("converterNormalizeCheckbox")
-        self.normalize_checkbox.setVisible(False)
+        self.normalize_checkbox.setVisible(True)
         selector_layout.addWidget(self.normalize_checkbox)
 
         self.resolution_row = QHBoxLayout()
@@ -696,12 +807,19 @@ class MediaConverterWidget(QWidget):
         self.open_folder_checkbox.setChecked(True)
         right_layout.addWidget(self.open_folder_checkbox)
 
-        presets_heading = QLabel(tr("converter.quick_presets"))
-        presets_heading.setObjectName("panelSubheading")
-        right_layout.addWidget(presets_heading)
+        # Quick presets and primary actions — lower right.
+        presets_panel = QFrame()
+        presets_panel.setObjectName("converterRightCard")
+        presets_panel.setMinimumWidth(scale(320))
+        presets_panel.setMaximumWidth(scale(420))
+        preset_layout = QVBoxLayout(presets_panel)
+        preset_layout.setContentsMargins(scale(10), scale(10), scale(10), scale(10))
+        preset_layout.setSpacing(scale(10))
 
         preset_grid = QGridLayout()
         preset_grid.setSpacing(scale(10))
+        preset_grid.setColumnStretch(0, 1)
+        preset_grid.setColumnStretch(1, 1)
         self._preset_buttons: dict[str, QPushButton] = {}
         self._preset_title_labels: dict[str, QLabel] = {}
         self._preset_sub_labels: dict[str, QLabel] = {}
@@ -710,7 +828,7 @@ class MediaConverterWidget(QWidget):
             preset_card.setObjectName(f"converterPreset{key}")
             preset_card.setProperty("class", "presetCard")
             preset_card.setCheckable(False)
-            preset_card.setMinimumHeight(scale(52))
+            preset_card.setMinimumHeight(scale(64))
             preset_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             preset_card.setCursor(Qt.CursorShape.PointingHandCursor)
             preset_card.setAccessibleName(f"{label}. {subtitle}")
@@ -718,6 +836,11 @@ class MediaConverterWidget(QWidget):
             preset_inner = QVBoxLayout(preset_card)
             preset_inner.setContentsMargins(scale(8), scale(12), scale(8), scale(12))
             preset_inner.setSpacing(scale(2))
+
+            preset_kicker = QLabel(tr("converter.quick_preset"))
+            preset_kicker.setObjectName("converterPresetKicker")
+            preset_kicker.setFont(_preset_sub_font())
+            preset_inner.addWidget(preset_kicker)
 
             preset_title = QLabel(label)
             preset_title.setObjectName(f"converterPreset{key}Title")
@@ -729,8 +852,10 @@ class MediaConverterWidget(QWidget):
             preset_sub.setObjectName(f"converterPreset{key}Sub")
             preset_sub.setWordWrap(True)
             preset_sub.setFont(_preset_sub_font())
-            preset_inner.addWidget(preset_sub)
+            preset_sub.setVisible(False)
+            preset_sub.setToolTip(subtitle)
             preset_card.setText("")
+            preset_card.setToolTip(subtitle)
 
             preset_card.clicked.connect(lambda _checked=False, k=key: self._on_preset_clicked(k))
             row = index // 2
@@ -747,16 +872,23 @@ class MediaConverterWidget(QWidget):
         self.mobile_button = self._preset_buttons["mobile"]
         self._update_presets("Audio")
 
-        right_layout.addLayout(preset_grid)
-        right_layout.addStretch(1)
+        preset_layout.addLayout(preset_grid)
+        preset_layout.addStretch(1)
+        self._right_layout = preset_layout
 
         right_scroll = QScrollArea()
         right_scroll.setObjectName("converterRightScroll")
         right_scroll.setWidgetResizable(True)
         right_scroll.setFrameShape(QFrame.Shape.NoFrame)
         right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        right_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         right_scroll.setWidget(right_card)
-        workspace.addWidget(right_scroll, 42)
+        right_scroll.setMinimumWidth(scale(320))
+        right_scroll.setMaximumWidth(scale(420))
+        self.right_scroll = right_scroll
+        top_row.addWidget(right_scroll, 32)
+        bottom_row.addWidget(presets_panel, 28)
+        self.preset_card = presets_panel
 
         root_layout.addLayout(workspace, 1)
 
@@ -799,6 +931,13 @@ class MediaConverterWidget(QWidget):
         self.start_conversion_footer_button.clicked.connect(self.start_universal_conversion)
         footer_layout.addWidget(self.start_conversion_footer_button)
 
+        action_row = QHBoxLayout()
+        action_row.setSpacing(scale(10))
+        action_row.addWidget(self.open_folder_button)
+        action_row.addWidget(self.start_conversion_footer_button)
+        self._right_layout.addLayout(action_row)
+
+        footer_card.setVisible(False)
         root_layout.addWidget(footer_card)
 
         self.apply_theme()
@@ -809,21 +948,74 @@ class MediaConverterWidget(QWidget):
         self._update_category_pills()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
-        """Stack the converter workspace and footer on narrow desktop widths."""
+        """Reflow Media Studio at desktop and narrow-window widths."""
         super().resizeEvent(event)
-        narrow = self.width() < scale(900)
-        if hasattr(self, "_workspace_layout"):
-            self._workspace_layout.setDirection(
-                QHBoxLayout.Direction.TopToBottom
-                if narrow
-                else QHBoxLayout.Direction.LeftToRight
-            )
-        if hasattr(self, "_footer_layout"):
-            self._footer_layout.setDirection(
-                QHBoxLayout.Direction.TopToBottom
-                if narrow
-                else QHBoxLayout.Direction.LeftToRight
-            )
+        width = self.width()
+        narrow = width < scale(1000)
+        very_narrow = width < scale(760)
+
+        row_direction = (
+            QHBoxLayout.Direction.TopToBottom if very_narrow else QHBoxLayout.Direction.LeftToRight
+        )
+        if hasattr(self, "_top_row_layout"):
+            self._top_row_layout.setDirection(row_direction)
+            self._bottom_row_layout.setDirection(row_direction)
+
+        if hasattr(self, "left_card"):
+            self.left_card.setMinimumWidth(0 if very_narrow else scale(520))
+
+        if hasattr(self, "_batch_header_layout"):
+            layout = self._batch_header_layout
+            for pill in self.batch_filter_buttons.values():
+                layout.removeWidget(pill)
+            layout.removeWidget(self.batch_heading)
+            layout.removeWidget(self.batch_search)
+            if very_narrow:
+                layout.addWidget(self.batch_heading, 0, 0, 1, 6)
+                for index, pill in self.batch_filter_buttons.items():
+                    layout.addWidget(pill, 1, index)
+                layout.addWidget(self.batch_search, 2, 0, 1, 6)
+                self.batch_search.setFixedWidth(scale(195))
+                self.batch_search.setMaxLength(100)
+            else:
+                layout.addWidget(self.batch_heading, 0, 0, 1, 6)
+                for index, pill in self.batch_filter_buttons.items():
+                    layout.addWidget(pill, 1, index)
+                layout.addWidget(self.batch_search, 1, 5)
+        if hasattr(self, "right_scroll"):
+            self.right_scroll.setMinimumWidth(0 if very_narrow else scale(320))
+            self.right_scroll.setMaximumWidth(16777215 if very_narrow else scale(420))
+        if hasattr(self, "preset_card"):
+            self.preset_card.setMinimumWidth(0 if very_narrow else scale(320))
+            self.preset_card.setMaximumWidth(16777215 if very_narrow else scale(420))
+
+        if narrow:
+            if hasattr(self, "batch_search"):
+                self.batch_search.setFixedWidth(scale(150))
+            if hasattr(self, "batch_heading"):
+                self.batch_heading.setMaximumWidth(scale(150))
+                elided = self.batch_heading.fontMetrics().elidedText(
+                    self._batch_heading_full_text,
+                    Qt.TextElideMode.ElideRight,
+                    scale(150),
+                )
+                self.batch_heading.setText(elided)
+                self.batch_heading.setToolTip(tr("converter.batch_heading"))
+            for pill in getattr(self, "category_pills", ()):
+                pill.setMinimumWidth(scale(72))
+        else:
+            if hasattr(self, "batch_search"):
+                self.batch_search.setFixedWidth(scale(195))
+            if hasattr(self, "batch_heading"):
+                self.batch_heading.setMaximumWidth(16777215)
+                self.batch_heading.setText(self._batch_heading_full_text)
+                self.batch_heading.setToolTip("")
+            for pill in getattr(self, "category_pills", ()):
+                pill.setMinimumWidth(scale(90))
+
+        if hasattr(self, "drop_area"):
+            self.drop_area.setFixedHeight(scale(150) if narrow else scale(250))
+            self.drop_area.setMaximumHeight(scale(170) if narrow else scale(260))
 
     # ------------------------------------------------------------------ #
     # Category pill handling
@@ -863,6 +1055,12 @@ class MediaConverterWidget(QWidget):
                 title_label.setText(title)
             if sub_label is not None:
                 sub_label.setText(subtitle)
+            preset_card = self._preset_buttons.get(key)
+            if preset_card is not None:
+                preset_card.setAccessibleName(
+                    f"{tr('converter.quick_preset')}. {title}. {subtitle}"
+                )
+                preset_card.setToolTip(subtitle)
 
     def _on_preset_clicked(self, key: str) -> None:
         """Apply the clicked preset by converting to its category-correct target.
@@ -926,6 +1124,12 @@ class MediaConverterWidget(QWidget):
         self._current_category = str(self.category_combo.currentData() or "Audio")
         self._update_category_pills()
         self._refresh_formats()
+
+    def _on_target_format_changed(self, _index: int) -> None:
+        data = self.target_format_combo.currentData()
+        if isinstance(data, str) and data:
+            self._current_format = data
+            self._update_quality_controls()
 
     def _on_format_changed(self, _index: int) -> None:
         data = self.format_combo.currentData()
@@ -1047,7 +1251,13 @@ class MediaConverterWidget(QWidget):
             return
         self.sources.append(source.resolve())
         row = BatchItemWidget(source, self._target_for(source))
+        row.setAccessibleName(source.name)
+        row.remove_button.setObjectName("batchItemRemove")
+        row.remove_button.clicked.connect(
+            lambda _checked=False, item_path=source.resolve(): self._remove_batch_source(item_path)
+        )
         item = QListWidgetItem(self.batch_list)
+        item.setText(source.name)
         item.setSizeHint(row.sizeHint())
         self.batch_list.addItem(item)
         self.batch_list.setItemWidget(item, row)
@@ -1059,6 +1269,28 @@ class MediaConverterWidget(QWidget):
         if self.source is None:
             self.set_source(source)
 
+    def _remove_batch_source(self, source: Path) -> None:
+        target = source.resolve()
+        for index in range(self.batch_list.count()):
+            item = self.batch_list.item(index)
+            row = self.batch_list.itemWidget(item)
+            if isinstance(row, BatchItemWidget) and row.source.resolve() == target:
+                self.batch_list.takeItem(index)
+                row.deleteLater()
+                break
+        self.sources = [item for item in self.sources if item.resolve() != target]
+        self._batch_item_widgets.pop(target, None)
+        self.convert_all_button.setEnabled(bool(self.sources) and not self._batch_running)
+        self.start_conversion_footer_button.setEnabled(
+            bool(self.sources) and self._task is None and not self._batch_running
+        )
+        if self.source is not None and self.source.resolve() == target:
+            self.source = None
+            if self.sources:
+                self.set_source(self.sources[0])
+            else:
+                self.source_label.setText(tr("converter.drop_prompt"))
+
     def _target_for(self, source: Path) -> Path:
         """Build the target path for *source* using the current format settings."""
         category = self._current_category
@@ -1066,6 +1298,39 @@ class MediaConverterWidget(QWidget):
         extension = self._current_format
         target = output_dir / f"{source.stem} (converted){extension}"
         return target
+
+    def _select_batch_filter(self, index: int) -> None:
+        """Select one queue filter pill."""
+        self._selected_batch_filter = index
+        for button_index, button in self.batch_filter_buttons.items():
+            button.setChecked(button_index == index)
+            button.style().unpolish(button)
+            button.style().polish(button)
+        self._apply_batch_filter()
+
+    def _apply_batch_filter(self, *_args: object) -> None:
+        """Filter batch rows by status and filename in the reference toolbar."""
+        selected = getattr(self, "_selected_batch_filter", 0)
+        if not hasattr(self, "batch_search") or not hasattr(self, "batch_list"):
+            return
+        query = self.batch_search.text().strip().lower()
+        for row_index in range(self.batch_list.count()):
+            item = self.batch_list.item(row_index)
+            row = self.batch_list.itemWidget(item)
+            if not isinstance(row, BatchItemWidget):
+                item.setHidden(bool(query))
+                continue
+            matches_status = selected == 0
+            if selected == 1:
+                matches_status = row.status_state == "converting"
+            elif selected == 2:
+                matches_status = row.status_state == "queued"
+            elif selected == 3:
+                matches_status = row.status_state == "complete"
+            elif selected == 4:
+                matches_status = row.status_state == "failed"
+            matches_query = not query or query in row.name_label.text().lower()
+            item.setHidden(not (matches_status and matches_query))
 
     def clear_batch(self) -> None:
         self.batch_list.clear()
@@ -1079,6 +1344,7 @@ class MediaConverterWidget(QWidget):
         self.open_folder_button.setEnabled(False)
         self.source = None
         self.source_label.setText(tr("converter.drop_prompt"))
+        self.browse_button.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def open_output_folder(self) -> None:
         if self._last_output_path is not None and self._last_output_path.exists():
@@ -1256,25 +1522,33 @@ class MediaConverterWidget(QWidget):
             self._batch_tasks.append(task)
             row = self._batch_item_widgets.get(source.resolve())
             if row is not None:
+                row.remove_button.setEnabled(False)
                 task.signals.progressed.connect(
                     lambda fraction, r=row: self._on_batch_progress(r, fraction)
                 )
                 task.signals.succeeded.connect(lambda _path, r=row: self._on_batch_succeeded(r))
                 task.signals.failed.connect(lambda _err, r=row: self._on_batch_failed(r))
                 task.signals.finished.connect(self._on_batch_task_finished)
-                row.status_label.setText(tr("converter.batch_queued"))
+                row.set_status(tr("converter.batch_queued"), "queued")
             QThreadPool.globalInstance().start(task)
 
     def _on_batch_progress(self, row: BatchItemWidget, fraction: float) -> None:
         row.progress.setValue(round(fraction * 100))
+        row.set_status(
+            tr("converter.batch_converting", percent=round(fraction * 100)),
+            "converting",
+        )
+        self._apply_batch_filter()
 
     def _on_batch_succeeded(self, row: BatchItemWidget) -> None:
         self._last_output_path = row.target
         row.progress.setValue(100)
-        row.status_label.setText(tr("converter.batch_done"))
+        row.set_status(tr("converter.batch_done"), "complete")
+        self._apply_batch_filter()
 
     def _on_batch_failed(self, row: BatchItemWidget) -> None:
-        row.status_label.setText(tr("converter.batch_failed"))
+        row.set_status(tr("converter.batch_failed"), "failed")
+        self._apply_batch_filter()
 
     def _on_batch_task_finished(self, _task: object) -> None:
         self._batch_completed += 1
@@ -1283,6 +1557,8 @@ class MediaConverterWidget(QWidget):
             self.progress.setValue(int(100 * self._batch_completed / total))
         if self._batch_completed >= total:
             self._batch_running = False
+            for row in self._batch_item_widgets.values():
+                row.remove_button.setEnabled(True)
             self.progress.setVisible(False)
             self.cancel_button.setEnabled(False)
             self.convert_all_button.setEnabled(False)
@@ -1398,12 +1674,17 @@ class MediaConverterWidget(QWidget):
                 background: {sunken_bg};
             }}
             QFrame#converterDropArea:focus {{
-                border-color: {accent};
+                border: 2px dashed {accent};
             }}
-            QFrame#converterSelectorCard, QFrame#converterBatchCard {{
+            QFrame#converterBatchCard {{
                 background: {card_bg};
                 border: 1px solid {card_border};
                 border-radius: {scale(10)}px;
+            }}
+            QFrame#converterSelectorCard {{
+                background: transparent;
+                border: none;
+                border-radius: 0;
             }}
             QProgressBar#batchItemProgress {{
                 background: {sunken_bg};
@@ -1479,7 +1760,10 @@ class MediaConverterWidget(QWidget):
                 color: {text_primary};
                 border: 1px solid {card_border};
                 border-radius: {scale(6)}px;
-                outline: 0;
+            }}
+            QListWidget#converterBatchList:focus {{
+                border: 2px solid {accent};
+                outline: none;
             }}
             QListWidget#converterBatchList::item {{
                 background: transparent;
@@ -1503,9 +1787,47 @@ class MediaConverterWidget(QWidget):
                 color: {text_muted};
                 font-size: 11px;
             }}
+            QLabel#converterColumnHeading {{
+                color: {text_muted};
+                font-weight: 600;
+                padding: {scale(2)}px 0;
+            }}
+            QLabel#batchItemStatus {{
+                background: {sunken_bg};
+                border-radius: {scale(12)}px;
+                color: {text_primary};
+                min-width: {scale(82)}px;
+                padding: {scale(4)}px {scale(8)}px;
+            }}
+            QLabel#batchItemStatus[state="complete"] {{
+                background: {success};
+                color: #FFFFFF;
+            }}
+            QLabel#batchItemStatus[state="converting"] {{
+                background: {hover_bg};
+                color: {text_primary};
+            }}
+            QLabel#batchItemStatus[state="failed"] {{
+                background: {p["error_bg"]};
+                color: {p["error"]};
+            }}
+            QPushButton#batchItemRemove {{
+                background: transparent;
+                border: none;
+                border-radius: {scale(6)}px;
+                color: {text_primary};
+                font-size: 16px;
+                min-width: {scale(30)}px;
+                max-width: {scale(30)}px;
+                min-height: {scale(30)}px;
+                max-height: {scale(30)}px;
+            }}
+            QPushButton#batchItemRemove:hover {{
+                background: {sunken_bg};
+            }}
             QLabel#converterDropLabel {{
                 color: {text_primary};
-                font-size: 13px;
+                font-size: 20px;
             }}
             QProgressBar {{
                 background: {sunken_bg};
@@ -1520,6 +1842,87 @@ class MediaConverterWidget(QWidget):
             QProgressBar[state="complete"]::chunk {{
                 background: {success};
             }}
+            QCheckBox::indicator {{
+                width: {scale(24)}px;
+                height: {scale(24)}px;
+                border: 1px solid #64748B;
+                border-radius: {scale(5)}px;
+            }}
+            QPushButton:focus, QCheckBox:focus, QLineEdit:focus, QComboBox:focus {{
+                border: 2px solid #176E68;
+            }}
+            QLineEdit, QComboBox {{
+                background: #FFFFFF;
+                color: #201F1D;
+                border: 1px solid #64748B;
+                border-radius: {scale(8)}px;
+                min-height: {scale(36)}px;
+            }}
+            QFrame#converterLeftCard, QFrame#converterRightCard {{
+                background: #FFFFFF;
+                border: 1px solid #D2CEC6;
+                border-radius: {scale(12)}px;
+            }}
+            QFrame#converterDropArea {{
+                border: 2px dashed #64748B;
+                border-radius: {scale(10)}px;
+                background: #FBFAF7;
+            }}
+            QLabel#converterDropLabel {{
+                color: #201F1D;
+                font-size: {scale(16)}px;
+            }}
+            QLabel#converterBatchTitle {{
+                color: #201F1D;
+                font-size: {scale(17)}px;
+                font-weight: 700;
+            }}
+            QPushButton.batchFilterPill {{
+                background: #F2F0EB;
+                color: #36332F;
+                border: 1px solid #C9C5BD;
+                border-radius: {scale(16)}px;
+                font-weight: 600;
+                padding: 0 {scale(12)}px;
+            }}
+            QPushButton.batchFilterPill:checked {{
+                background: #D8EFEB;
+                color: #145B56;
+                border: 2px solid #176E68;
+            }}
+            QPushButton.batchFilterPill:hover {{
+                background: #E7ECE9;
+                color: #201F1D;
+                border-color: #98A49E;
+            }}
+            QLineEdit#converterBatchSearch {{
+                background: #FFFFFF;
+                border: 1px solid #C9C5BD;
+                border-radius: {scale(8)}px;
+            }}
+            QPushButton.categoryPill {{
+                background: #F2F0EB;
+                color: #36332F;
+                border: 1px solid #C9C5BD;
+                border-radius: {scale(17)}px;
+                min-height: {scale(34)}px;
+            }}
+            QPushButton.categoryPill:checked {{
+                background: #176E68;
+                color: #FFFFFF;
+                border: 1px solid #176E68;
+            }}
+            QPushButton.presetCard {{
+                background: #FFFFFF;
+                color: #201F1D;
+                border: 1px solid #C9C5BD;
+                border-radius: {scale(8)}px;
+            }}
+            QPushButton.presetCard:hover {{
+                background: #E6F2EF;
+                border: 1px solid #176E68;
+            }}
+            QPushButton#batchItemStatus {{ color: #475569; }}
             """
         )
 

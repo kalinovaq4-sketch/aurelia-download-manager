@@ -23,7 +23,11 @@ class UsageStore:
     def __init__(self, db_path: str | Path | None = None) -> None:
         self.db_path = Path(db_path) if db_path is not None else usage_db_path()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._initialize()
+        self._available = True
+        try:
+            self._initialize()
+        except (OSError, sqlite3.Error):
+            self._available = False
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.db_path, timeout=30)
@@ -47,30 +51,44 @@ class UsageStore:
         return time.strftime("%Y-%m-%d", time.localtime())
 
     def add_downloaded(self, byte_count: int) -> None:
+        if not self._available:
+            return
         byte_count = max(0, int(byte_count))
         if byte_count == 0:
             return
         today = self._today_key()
-        with _USAGE_DB_LOCK, closing(self._connect()) as connection:
-            connection.execute(
-                "INSERT INTO usage_totals(key, bytes) VALUES (?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET bytes = bytes + excluded.bytes",
-                (today, byte_count),
-            )
-            connection.execute(
-                "INSERT INTO usage_totals(key, bytes) VALUES ('all_time', ?) "
-                "ON CONFLICT(key) DO UPDATE SET bytes = bytes + excluded.bytes",
-                (byte_count,),
-            )
-            connection.commit()
+        try:
+            with _USAGE_DB_LOCK, closing(self._connect()) as connection:
+                connection.execute(
+                    "INSERT INTO usage_totals(key, bytes) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET bytes = bytes + excluded.bytes",
+                    (today, byte_count),
+                )
+                connection.execute(
+                    "INSERT INTO usage_totals(key, bytes) VALUES ('all_time', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET bytes = bytes + excluded.bytes",
+                    (byte_count,),
+                )
+                connection.commit()
+        except (OSError, sqlite3.Error):
+            self._available = False
 
     def totals(self) -> tuple[int, int]:
+        if not self._available:
+            return (0, 0)
         today = self._today_key()
-        with closing(self._connect()) as connection:
-            today_row = connection.execute(
-                "SELECT bytes FROM usage_totals WHERE key = ?", (today,)
-            ).fetchone()
-            all_row = connection.execute(
-                "SELECT bytes FROM usage_totals WHERE key = 'all_time'"
-            ).fetchone()
-        return (int(today_row[0]) if today_row else 0, int(all_row[0]) if all_row else 0)
+        try:
+            with closing(self._connect()) as connection:
+                today_row = connection.execute(
+                    "SELECT bytes FROM usage_totals WHERE key = ?", (today,)
+                ).fetchone()
+                all_row = connection.execute(
+                    "SELECT bytes FROM usage_totals WHERE key = 'all_time'"
+                ).fetchone()
+            return (
+                int(today_row[0]) if today_row else 0,
+                int(all_row[0]) if all_row else 0,
+            )
+        except (OSError, sqlite3.Error):
+            self._available = False
+            return (0, 0)

@@ -520,17 +520,13 @@ def _ui_teardown_cleanup(request):
         app = QApplication.instance()
         if app is None:
             return
-        for widget in list(app.topLevelWidgets()):
-            try:
-                widget.close()
-                widget.deleteLater()
-            except Exception:
-                pass
+        # Do not call widget.close() or deleteLater() here: tests clean up their
+        # own windows in tearDown (close + deleteLater + processEvents). Calling
+        # methods on PySide6 wrappers whose C++ objects were already deleted by
+        # tearDown causes hard access violations that try/except cannot catch.
         QThreadPool.globalInstance().waitForDone(1000)
         app.sendPostedEvents(None, QEvent.DeferredDelete)
         app.processEvents()
+        app.processEvents()
     except Exception:
         pass
-    import gc
-
-    gc.collect()

@@ -174,7 +174,9 @@ def run() -> None:
         This bypasses the capture inbox and writes to a separate directory watched
         by QFileSystemWatcher for near-zero latency dialog display.
         """
-        logger.info("Dialog request: %s (format=%s, quality=%s)", url, media_format or "auto", quality_label)
+        logger.info(
+            "Dialog request: %s (format=%s, quality=%s)", url, media_format or "auto", quality_label
+        )
         try:
             from .capture_inbox import DialogRequest, publish_dialog_request
 

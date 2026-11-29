@@ -84,7 +84,7 @@ class QueueSettings(BaseModel):
 
 
 class UISettings(BaseModel):
-    theme: str = Field(default="dark", pattern="^(light|dark|system)$")
+    theme: str = Field(default="light", pattern="^(light|dark|system)$")
     language: str = Field(default="en", min_length=2, max_length=5)
     minimize_to_tray: bool = Field(default=True)
     close_to_tray: bool = Field(default=False)

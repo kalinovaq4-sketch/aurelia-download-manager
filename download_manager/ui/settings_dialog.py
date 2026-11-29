@@ -22,7 +22,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -56,11 +56,9 @@ from download_manager.browser_setup import (
 )
 from download_manager.i18n import get_supported_languages, tr
 from download_manager.startup_manager import WindowsStartupManager
+from download_manager.ui.motion import press_feedback
 from download_manager.ui.theme import scale
 from download_manager.ui.widgets import icon_button
-
-if TYPE_CHECKING:
-    from download_manager.ui.main_window import DownloadWindow
 
 # ---------------------------------------------------------------------------
 # Settings Dialog
@@ -70,7 +68,7 @@ if TYPE_CHECKING:
 class SettingsDialog(QDialog):
     """Application settings dialog with tabbed interface."""
 
-    def __init__(self, parent: DownloadWindow) -> None:
+    def __init__(self, parent: Any) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("settings.title"))
         self.setObjectName("settingsDialog")
@@ -389,6 +387,7 @@ class SettingsDialog(QDialog):
         self.update_button = QPushButton(tr("updates.check"))
         self.check_updates_button = self.update_button
         self.update_button.clicked.connect(self.parent_window.check_updates)
+        press_feedback(self.update_button)
         tab_layout.addRow("", self.update_button)
 
         self.drop_zone_checkbox = QCheckBox(tr("drop_zone.show"))
@@ -438,6 +437,9 @@ class SettingsDialog(QDialog):
         self.telegram_connect_button.clicked.connect(self._connect_telegram)
         telegram_layout.addRow("", self.telegram_connect_button)
         tab_layout.addRow(telegram_group)
+
+        press_feedback(self.browser_guide_button)
+        press_feedback(self.telegram_connect_button)
 
         self.tabs.addTab(self._wrap_tab(tab), tr("tab.browser"))
 
@@ -523,7 +525,7 @@ class SettingsDialog(QDialog):
         )
 
         appearance = config.get("appearance", {})
-        theme_index = self.theme_combo.findData(appearance.get("theme", "dark"))
+        theme_index = self.theme_combo.findData(appearance.get("theme", "light"))
         self.theme_combo.setCurrentIndex(max(0, theme_index))
         language = appearance.get("language", "en")
         idx = self.language_combo.findData(language)

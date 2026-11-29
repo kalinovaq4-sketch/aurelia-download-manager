@@ -137,7 +137,7 @@ try {
     New-Item $Payload -ItemType Directory -Force | Out-Null
 
     $pyinstallerArgs = @("-m", "PyInstaller") + $PyInstallerCommon
-    Invoke-Native $Python ($pyinstallerArgs + @("--onedir", "--windowed", "--name", "AureliaDownloadManager", "--hidden-import", "download_manager.ui", "--add-data", "$($Assets);download_manager/assets", "--add-data", "$($Root)\download_manager\ui\styles.qss;download_manager/ui", "--add-data", "$($Root)\LICENSE.txt;.", "--add-data", "$($Root)\THIRD_PARTY_NOTICES.txt;.", "--collect-data", "download_manager.i18n", $AppEntry)) "Failed to build AureliaDownloadManager."
+    Invoke-Native $Python ($pyinstallerArgs + @("--onedir", "--windowed", "--name", "AureliaDownloadManager", "--hidden-import", "download_manager.ui", "--add-data", "$($Assets);download_manager/assets", "--add-data", "$($Root)\download_manager\ui\styles.qss;download_manager/ui", "--add-data", "$($Icon);.", "--add-data", "$($Root)\LICENSE.txt;.", "--add-data", "$($Root)\THIRD_PARTY_NOTICES.txt;.", "--collect-data", "download_manager.i18n", $AppEntry)) "Failed to build AureliaDownloadManager."
     New-Item $Payload -ItemType Directory -Force | Out-Null
     Invoke-Native $Python ($pyinstallerArgs + @("--onefile", "--name", "AureliaBrowserService", $BrowserServiceEntry)) "Failed to build AureliaBrowserService.exe."
     Invoke-Native $Python ($pyinstallerArgs + @("--onefile", "--windowed", "--name", "AureliaBrowserSetup", $BrowserSetupEntry)) "Failed to build AureliaBrowserSetup.exe."

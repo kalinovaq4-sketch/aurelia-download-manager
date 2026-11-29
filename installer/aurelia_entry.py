@@ -1,4 +1,4 @@
-from download_manager.ui.main_window import launch_app
+from download_manager.main import main
 
 if __name__ == "__main__":
-    launch_app()
+    raise SystemExit(main())

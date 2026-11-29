@@ -270,11 +270,15 @@ class BrowserCaptureServer:
                         resolution = str(payload.get("resolution", "") or "").strip()
                         quality_label = str(payload.get("quality_label", "") or "").strip()
                         estimated_size = payload.get("estimated_size")
-                        if estimated_size is not None and (type(estimated_size) is not int or estimated_size < 0):
+                        if estimated_size is not None and (
+                            type(estimated_size) is not int or estimated_size < 0
+                        ):
                             raise ValueError("invalid estimated_size")
                         has_video = bool(payload.get("has_video", False))
                         request_id = payload.get("requestId")
-                        if request_id is not None and (type(request_id) is not int or request_id < 0):
+                        if request_id is not None and (
+                            type(request_id) is not int or request_id < 0
+                        ):
                             raise ValueError("invalid requestId")
 
                         capture_result = callback(

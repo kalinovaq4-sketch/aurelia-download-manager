@@ -144,7 +144,7 @@ def parse_ffmpeg_progress(line: str) -> tuple[int | None, float | None]:
 
 
 class ManifestDownloader(ManifestDownloaderProtocol):
-    def __init__(self):
+    def __init__(self) -> None:
         self._logger = logging.getLogger(__name__)
 
     def _find_ffmpeg(self) -> str | None:

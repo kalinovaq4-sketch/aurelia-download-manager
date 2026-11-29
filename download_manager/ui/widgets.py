@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from download_manager.ui.motion import press_feedback
 from download_manager.ui.theme import (
     SHADOW_MEDIUM,
     css_color,
@@ -113,6 +114,7 @@ def icon_button(
         btn.setObjectName(object_name)
     if style_class:
         btn.setProperty("class", f"proButton{_BUTTON_CLASS_MAP.get(style_class, style_class)}")
+    press_feedback(btn)
     return btn
 
 

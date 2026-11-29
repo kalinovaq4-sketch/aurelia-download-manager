@@ -394,7 +394,7 @@ def probe_streams(source: Path, ffprobe_path: str) -> dict[str, dict[str, str]]:
 
 
 class ConversionService(ConverterProtocol):
-    def __init__(self):
+    def __init__(self) -> None:
         self._ffmpeg_path: str | None = None
         self._ffprobe_path: str | None = None
 

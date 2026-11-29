@@ -1,4 +1,4 @@
-#Apache License
+# Apache License
 #
 # Copyright (c) 2025 AditSoft Technologies Ltd.
 #
@@ -432,6 +432,10 @@ class DownloadManager:
         if bytes_per_second < 0:
             raise ValueError("Download speed limit cannot be negative.")
         self.max_download_speed = int(bytes_per_second)
+
+    def shutdown(self) -> None:
+        """Clean up resources on application shutdown."""
+        pass
 
     def _read_response_total_size(self, response: Any) -> int:
         headers = getattr(response, "headers", {})
@@ -1467,8 +1471,12 @@ class DownloadManager:
         """
         validated_url = validate_url(url)
         resolved_dir = output_dir if output_dir is not None else self.output_dir
-        resolved_workers = min(self.max_workers, max(1, workers if workers is not None else self.workers))
-        bandwidth_limiter = BandwidthLimiter(self.max_download_speed) if self.max_download_speed > 0 else None
+        resolved_workers = min(
+            self.max_workers, max(1, workers if workers is not None else self.workers)
+        )
+        bandwidth_limiter = (
+            BandwidthLimiter(self.max_download_speed) if self.max_download_speed > 0 else None
+        )
 
         clean_headers = sanitize_request_headers(request_headers)
         category = "Music" if convert_profile == "mp3" else category_for_url(validated_url)
@@ -1598,7 +1606,9 @@ class DownloadManager:
                 request_headers=clean_headers,
             )
 
-        if not skip_normalization and (apply_profile or Path(result_path).suffix.lower() in VIDEO_EXTENSIONS):
+        if not skip_normalization and (
+            apply_profile or Path(result_path).suffix.lower() in VIDEO_EXTENSIONS
+        ):
             result_path = _finalize_media_output(
                 result_path, convert_profile, convert_quality, cancel_event
             )

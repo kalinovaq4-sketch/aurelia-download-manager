@@ -51,14 +51,23 @@ class CompletionSoundNotifier(QObject):
         return effect
 
     def play(self) -> None:
-        effect = self.effect
-        if effect is not None and effect.source().isValid():
-            effect.play()
+        try:
+            effect = self.effect
+            if effect is not None and effect.source().isValid():
+                effect.play()
+        except Exception:  # Access violation or other crash on some Windows configs
+            logger.debug("Completion sound playback failed; disabling audio", exc_info=True)
+            self._sound_available = False
+            self._effect = None
 
     def stop(self) -> None:
-        effect = self._effect
-        if effect is None:
-            return
-        effect.stop()
-        effect.deleteLater()
-        self._effect = None
+        try:
+            effect = self._effect
+            if effect is None:
+                return
+            effect.stop()
+            effect.deleteLater()
+            self._effect = None
+        except Exception:
+            logger.debug("Completion sound stop failed", exc_info=True)
+            self._effect = None

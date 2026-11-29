@@ -177,14 +177,14 @@ class HttpDownloader(HttpDownloaderProtocol):
         workers_completed: set[int] = set()
         active_tasks: dict[int, asyncio.Task] = {}
 
-        async def segment_progress_cb(index: int, downloaded: int):
+        async def segment_progress_cb(index: int, downloaded: int) -> None:
             nonlocal total_downloaded
             async with lock:
                 segment_progress[index] = min(
                     max(0, downloaded), ranges[index].end - ranges[index].start + 1
                 )
                 total_downloaded = resume_from + sum(segment_progress.values())
-                if progress:
+                if progress is not None:
                     progress(total_downloaded, total_size)
 
         def _segment_progress_cb(index: int, d: int) -> None:
@@ -230,7 +230,7 @@ class HttpDownloader(HttpDownloaderProtocol):
                 )
                 return stolen
 
-        async def download_segment(index: int, seg_range: SegmentRange):
+        async def download_segment(index: int, seg_range: SegmentRange) -> None:
             attempt = 0
             current_range = seg_range
             while attempt <= MAX_RETRIES:
@@ -351,8 +351,8 @@ class HttpDownloader(HttpDownloaderProtocol):
                                 raise CancelledError("Download cancelled")
                             f.write(chunk)
                             downloaded += len(chunk)
-                            if progress:
-                                progress(downloaded, max(total_size, downloaded))
+                if progress is not None:
+                    progress(downloaded, max(total_size, downloaded))
                 break
             except (TimeoutError, aiohttp.ClientError, OSError) as exc:
                 if (
@@ -387,7 +387,7 @@ class HttpDownloader(HttpDownloaderProtocol):
                 # Range not satisfiable - check if already complete
                 expected = end - start + 1
                 if destination.exists() and destination.stat().st_size >= end:
-                    if progress:
+                    if progress is not None:
                         progress(expected)
                     return expected
                 raise HTTPError("Range not satisfiable", url, 416)

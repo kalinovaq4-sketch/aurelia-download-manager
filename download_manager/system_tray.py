@@ -55,7 +55,10 @@ class SystemTrayManager:
             return
 
         self._tray_icon = QSystemTrayIcon(self.app)
-        icon_file = icon_path("download-manager")
+        from download_manager.resources import resource_path
+
+        ico_file = resource_path("Aurelia.ico")
+        icon_file = ico_file if ico_file.is_file() else icon_path("download-manager")
         tray_icon = QIcon(str(icon_file)) if icon_file else QIcon()
         if tray_icon.isNull() and self.app is not None:
             from PySide6.QtWidgets import QStyle

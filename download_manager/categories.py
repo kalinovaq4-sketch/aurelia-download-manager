@@ -69,6 +69,19 @@ DEFAULT_CATEGORIES: dict[str, tuple[str, ...]] = {
 CATEGORY_ALIASES = {"Audio": "Music", "Other": "General"}
 CATEGORY_NAMES = frozenset((*DEFAULT_CATEGORIES, "General"))
 
+# Category options for UI dropdowns (value, translation_key)
+CATEGORY_OPTIONS = (
+    ("", "category.all"),
+    ("Video", "category.videos"),
+    ("Music", "category.audio"),
+    ("Documents", "category.documents"),
+    ("Compressed", "category.archives"),
+    ("Programs", "category.software"),
+    ("Images", "category.images"),
+    ("General", "category.other"),
+)
+CATEGORY_LABEL_KEYS = dict(CATEGORY_OPTIONS)
+
 
 def normalize_category(category: str | None) -> str:
     candidate = str(category or "").strip()
