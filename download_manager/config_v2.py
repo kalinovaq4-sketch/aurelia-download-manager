@@ -7,16 +7,19 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class NetworkSettings(BaseModel):
-    timeout: int = Field(default=60, ge=5, le=300, description="Request timeout in seconds")
+    timeout: int = Field(default=300, ge=5, le=600, description="Request timeout in seconds")
     chunk_size: int = Field(
-        default=256 * 1024,
+        default=16 * 1024 * 1024,
         ge=64 * 1024,
-        le=10 * 1024 * 1024,
+        le=64 * 1024 * 1024,
         description="Download chunk size in bytes",
     )
-    max_workers: int = Field(default=32, ge=1, le=128, description="Maximum parallel workers")
+    max_workers: int = Field(default=512, ge=1, le=1024, description="Maximum parallel workers")
     default_workers: int = Field(
-        default=16, ge=1, le=64, description="Default parallel workers per download"
+        default=256, ge=1, le=512, description="Default parallel workers per download"
+    )
+    max_concurrent_downloads: int = Field(
+        default=1024, ge=1, le=4096, description="Maximum concurrent file downloads"
     )
     user_agent: str = Field(
         default="AureliaDownloadManager/1.0", min_length=1, description="HTTP User-Agent header"
@@ -43,15 +46,18 @@ class NetworkSettings(BaseModel):
 
 class YtDlpSettings(BaseModel):
     concurrent_fragments: int = Field(
-        default=16, ge=1, le=64, description="Concurrent fragment downloads"
+        default=128, ge=1, le=256, description="Concurrent fragment downloads"
     )
     buffer_size: int = Field(
-        default=256 * 1024, ge=64 * 1024, le=10 * 1024 * 1024, description="Buffer size in bytes"
+        default=16 * 1024 * 1024,
+        ge=64 * 1024,
+        le=64 * 1024 * 1024,
+        description="Buffer size in bytes",
     )
     http_chunk_size: int = Field(
-        default=10 * 1024 * 1024,
+        default=200 * 1024 * 1024,
         ge=1024 * 1024,
-        le=100 * 1024 * 1024,
+        le=500 * 1024 * 1024,
         description="HTTP chunk size in bytes",
     )
     retries: int = Field(default=10, ge=0, le=50, description="Number of retry attempts")

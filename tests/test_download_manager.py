@@ -104,9 +104,11 @@ class DownloadManagerTests(unittest.TestCase):
         from download_manager.download_manager import DownloadManager
 
         manager = DownloadManager()
-        with patch("download_manager.download_manager.request.urlopen") as open_url:
-            with self.assertRaises(ValueError):
-                manager.probe_download_metadata("http://127.0.0.1/private")
+        with (
+            patch("download_manager.download_manager.request.urlopen") as open_url,
+            self.assertRaises(ValueError),
+        ):
+            manager.probe_download_metadata("http://127.0.0.1/private")
         open_url.assert_not_called()
 
     def test_download_manager_creates_destination_file(self):

@@ -65,15 +65,174 @@ def _fake_info() -> dict:
     }
 
 
+def _fake_youtube_info_with_adaptive() -> dict:
+    """Simulate YouTube info_dict with adaptive video-only streams."""
+    return {
+        "title": "YouTube Test Video",
+        "duration": 120.0,
+        "thumbnail": "https://example.com/yt_thumb.jpg",
+        "extractor_key": "YouTube",
+        "formats": [
+            # Progressive (combined video+audio) - H.264
+            {
+                "format_id": "18",
+                "ext": "mp4",
+                "vcodec": "avc1.42001E",
+                "acodec": "mp4a.40.2",
+                "height": 360,
+                "filesize": 2_000_000,
+            },
+            # Progressive (combined video+audio) - H.264 720p
+            {
+                "format_id": "22",
+                "ext": "mp4",
+                "vcodec": "avc1.64001F",
+                "acodec": "mp4a.40.2",
+                "height": 720,
+                "filesize": 6_000_000,
+            },
+            # Progressive (combined video+audio) - H.264 1080p
+            {
+                "format_id": "37",
+                "ext": "mp4",
+                "vcodec": "avc1.640028",
+                "acodec": "mp4a.40.2",
+                "height": 1080,
+                "filesize": 12_000_000,
+            },
+            # Adaptive video-only - VP9 1080p (needs audio)
+            {
+                "format_id": "248",
+                "ext": "webm",
+                "vcodec": "vp9",
+                "acodec": "none",
+                "height": 1080,
+                "filesize": 8_000_000,
+            },
+            # Adaptive video-only - VP9 1440p (2K) (needs audio)
+            {
+                "format_id": "271",
+                "ext": "webm",
+                "vcodec": "vp9",
+                "acodec": "none",
+                "height": 1440,
+                "filesize": 15_000_000,
+            },
+            # Adaptive video-only - AV1 2160p (4K) (needs audio)
+            {
+                "format_id": "398",
+                "ext": "webm",
+                "vcodec": "av01.0.08M.08",
+                "acodec": "none",
+                "height": 2160,
+                "filesize": 30_000_000,
+            },
+            # Adaptive video-only - H.264 480p (needs audio)
+            {
+                "format_id": "135",
+                "ext": "mp4",
+                "vcodec": "avc1.4d401E",
+                "acodec": "none",
+                "height": 480,
+                "filesize": 3_000_000,
+            },
+            # Adaptive video-only - H.264 360p (needs audio)
+            {
+                "format_id": "134",
+                "ext": "mp4",
+                "vcodec": "avc1.4d401E",
+                "acodec": "none",
+                "height": 360,
+                "filesize": 1_500_000,
+            },
+            # Audio only - best audio
+            {
+                "format_id": "140",
+                "ext": "m4a",
+                "vcodec": "none",
+                "acodec": "mp4a.40.2",
+                "filesize": 3_000_000,
+            },
+            # Audio only - alternative
+            {
+                "format_id": "251",
+                "ext": "webm",
+                "vcodec": "none",
+                "acodec": "opus",
+                "filesize": 2_500_000,
+            },
+            # 3gp format (should be rejected due to size < 50KB or codec preference)
+            {
+                "format_id": "36",
+                "ext": "3gp",
+                "vcodec": "mp4v.20.3",
+                "acodec": "mp4a.40.2",
+                "height": 240,
+                "filesize": 500_000,
+            },
+        ],
+    }
+
+
+class AdaptiveFormatTests(unittest.TestCase):
+    def test_adaptive_video_streams_are_included(self):
+        """Adaptive video-only streams that win their tier should appear in choices."""
+        choices = build_format_choices(_fake_youtube_info_with_adaptive())
+        format_ids = {c["format_id"] for c in choices}
+        # Should include adaptive video formats that win their tier
+        self.assertIn("398", format_ids)  # AV1 2160p (wins 4K tier)
+        self.assertIn("271", format_ids)  # VP9 1440p (wins 2K tier)
+        self.assertIn("135", format_ids)  # H.264 480p adaptive (wins 480p tier - no progressive)
+        # 248 (VP9 1080p) loses to 37 (H.264 1080p progressive) because H.264 preferred ≤1080p
+        # 134 (H.264 360p adaptive) loses to 18 (H.264 360p progressive) - same codec, first wins
+
+    def test_adaptive_streams_have_needs_audio_flag(self):
+        """Adaptive video streams that win their tier should have needs_audio=True."""
+        choices = {c["format_id"]: c for c in build_format_choices(_fake_youtube_info_with_adaptive())}
+        for fmt_id in ["398", "271", "135"]:
+            self.assertTrue(choices[fmt_id]["needs_audio"], f"{fmt_id} should need audio")
+            self.assertIn("+bestaudio", choices[fmt_id]["selector"])
+
+    def test_progressive_streams_do_not_need_audio(self):
+        """Progressive (combined) streams that win their tier should not need extra audio."""
+        choices = {c["format_id"]: c for c in build_format_choices(_fake_youtube_info_with_adaptive())}
+        for fmt_id in ["22", "37", "18"]:
+            self.assertFalse(choices[fmt_id]["needs_audio"], f"{fmt_id} should not need audio")
+            self.assertNotIn("+bestaudio", choices[fmt_id]["selector"])
+
+    def test_audio_only_options_are_present(self):
+        """MP3 quality options should be appended."""
+        choices = build_format_choices(_fake_youtube_info_with_adaptive())
+        labels = [c["label"] for c in choices if not c["has_video"]]
+        self.assertTrue(any("MP3" in label for label in labels))
+
+    def test_all_height_tiers_present(self):
+        """All standard height tiers should be represented (one per tier)."""
+        choices = build_format_choices(_fake_youtube_info_with_adaptive())
+        heights = {c["height"] for c in choices if c["has_video"] and c["height"] is not None}
+        # Should have one entry per tier: 2160, 1440, 1080, 720, 480, 360, 240
+        expected_tiers = {2160, 1440, 1080, 720, 480, 360, 240}
+        self.assertEqual(heights, expected_tiers)
+
+    def test_3gp_at_240p_tier_is_kept_when_no_alternative(self):
+        """3gp format at 240p is kept when no other format exists at that tier."""
+        choices = {c["format_id"]: c for c in build_format_choices(_fake_youtube_info_with_adaptive())}
+        # 36 is 3gp at 240p - no other 240p format exists, so it wins by default
+        self.assertIn("36", choices)
+        self.assertEqual(choices["36"]["height"], 240)
+
+
 class FormatChoiceTests(unittest.TestCase):
     def test_choices_are_ordered_best_first(self):
         choices = build_format_choices(_fake_info())
         heights = [c["height"] for c in choices if c["has_video"]]
-        self.assertEqual(heights, [1080, 720, 480, None])
+        # Now with tier deduplication: 1080, 720, 480 (src at height=None is not a tier)
+        self.assertEqual(heights, [1080, 720, 480])
 
     def test_duplicate_renditions_are_collapsed(self):
         choices = build_format_choices(_fake_info())
         ids = [c["format_id"] for c in choices]
+        # sd and sd-dup are both 480p H.264 - only first (sd) should remain
         self.assertEqual(ids.count("sd"), 1)
         self.assertNotIn("sd-dup", ids)
 
@@ -83,10 +242,15 @@ class FormatChoiceTests(unittest.TestCase):
 
     def test_labels_describe_quality_and_codec(self):
         labels = {c["format_id"]: c["label"] for c in build_format_choices(_fake_info())}
-        self.assertEqual(labels["1080"], "1080p HEVC")
-        self.assertEqual(labels["sd"], "480p H.264")
-        self.assertEqual(labels["src"], "Original H.264")
-        self.assertEqual(labels["audio"], "Audio only")
+        # New label format includes codec, tier, and size
+        self.assertIn("HEVC", labels["1080"])
+        self.assertIn("1080p", labels["1080"])
+        self.assertIn("H.264", labels["sd"])
+        self.assertIn("480p", labels["sd"])
+        # "src" (height=None) is not a standard tier, so it's excluded from tier-based list
+        # Audio-only formats are replaced with generic "bestaudio" entries
+        self.assertIn("bestaudio", labels)
+        self.assertTrue(any("MP3" in label for label in labels.values()))
 
     def test_compatibility_flag_marks_hevc(self):
         choices = {c["format_id"]: c for c in build_format_choices(_fake_info())}

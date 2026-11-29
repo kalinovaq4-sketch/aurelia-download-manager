@@ -35,6 +35,7 @@ import json
 import os
 import unittest
 from pathlib import Path
+from typing import Any, ClassVar, cast
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -150,7 +151,7 @@ class PopupStateTests(unittest.TestCase):
         self.assertIn(format_bytes(2048), detail)
 
     def test_speed_and_estimate_appear_only_while_running(self):
-        from download_manager.progress import format_speed
+        from download_manager.progress import format_speed_full
 
         running = DownloadStatus(
             url="https://example.com/a.zip",
@@ -161,9 +162,9 @@ class PopupStateTests(unittest.TestCase):
             eta_seconds=1.0,
         )
         self.popup.track(running)
-        self.assertIn(format_speed(1024.0), self.popup.detail_label.text())
+        self.assertIn(format_speed_full(1024.0), self.popup.detail_label.text())
         self.assertEqual(self.popup._metric_speed[1].text(), tr("popup.metric_speed"))
-        self.assertEqual(self.popup._metric_speed[2].text(), format_speed(1024.0))
+        self.assertEqual(self.popup._metric_speed[2].text(), format_speed_full(1024.0))
         self.assertEqual(self.popup.state_badge.text(), tr("row.state.running"))
         self.assertTrue(self.popup.detail_label.isHidden())
 
@@ -380,9 +381,14 @@ class _StubConfig:
 class WindowPopupWiringTests(unittest.TestCase):
     """The window owns the panel's lifecycle and the queue stays authoritative."""
 
+    app: ClassVar[QApplication]
+
     @classmethod
     def setUpClass(cls) -> None:
-        cls.app = QApplication.instance() or QApplication([])
+        cls.app = cast(
+            QApplication,
+            QApplication.instance() or QApplication([]),
+        )
 
     def setUp(self) -> None:
         import tempfile
@@ -396,7 +402,9 @@ class WindowPopupWiringTests(unittest.TestCase):
         self.window = DownloadWindow(queue_path=os.path.join(self.directory.name, "queue.json"))
         # These tests are about the panel's wiring, not about transfer policy, and
         # an automatic start would put a real request on the wire.
-        self.window.config_manager = _StubConfig({"features.auto_start_downloads": False})
+        self.window.config_manager = cast(Any, _StubConfig({
+            "features.auto_start_downloads": False,
+        }))
         self.addCleanup(self.window.close)
 
     def test_no_panel_before_a_download_is_queued(self):
@@ -411,7 +419,7 @@ class WindowPopupWiringTests(unittest.TestCase):
     def test_panel_shows_the_chosen_version(self):
         self.window._queue_url("https://example.com/video.mp4", 0.0, "137 - 1080p")
         assert self.window._download_popup is not None
-        self.assertIn("1080p", self.window._download_popup.version_label.text())
+        self.assertIn("1080p", self.window._download_popup.subheading.text())
 
     def test_panel_is_reused_for_the_next_download(self):
         self.window._queue_url("https://example.com/one.mp4", 0.0, "137")
@@ -449,28 +457,38 @@ class WindowPopupWiringTests(unittest.TestCase):
 
     def test_start_runs_the_item_when_idle(self):
         manager = _StubManager()
-        self.window.manager = manager
+        self.window.manager = cast(Any, manager)
         self.window._queue_url("https://example.com/started.mp4", 0.0, "137")
         self.window._start_popup_item()
-        self.window._runner_thread.join(timeout=5)
+        runner = self.window._runner_thread
+        assert runner is not None
+        runner.join(timeout=5)
         self.assertEqual(manager.calls, ["https://example.com/started.mp4"])
 
     def test_start_runs_only_the_item_that_was_clicked(self):
         manager = _StubManager()
-        self.window.manager = manager
+        self.window.manager = cast(Any, manager)
         self.window._queue_url("https://example.com/wanted.mp4", 0.0, "137")
         self.window._queue_url("https://example.com/other.mp4", 0.0, "137")
-        self.window._download_popup.track(self.window.queue.items[0])
+        popup = self.window._download_popup
+        assert popup is not None
+        popup.track(self.window.queue.items[0])
         self.window._start_popup_item()
-        self.window._runner_thread.join(timeout=5)
+        runner = self.window._runner_thread
+        assert runner is not None
+        runner.join(timeout=5)
         self.assertEqual(manager.calls, ["https://example.com/wanted.mp4"])
 
-    def test_start_says_so_rather_than_pretending_when_a_batch_is_running(self):
+    def test_start_enqueues_another_item_when_a_batch_is_running(self):
         self.window._queue_url("https://example.com/busy.mp4", 0.0, "137")
-        self.window._runner_thread = _AliveThread()
+        status = self.window.queue.items[-1]
+        status.is_paused = True
+        self.window._runner_thread = cast(Any, _AliveThread())
         self.window._start_popup_item()
-        assert self.window._download_popup is not None
-        self.assertIn(tr("popup.busy"), self.window._download_popup.detail_label.text())
+        popup = self.window._download_popup
+        assert popup is not None
+        self.assertFalse(status.is_paused)
+        self.assertNotIn(tr("popup.busy"), popup.detail_label.text())
 
     def test_refresh_keeps_the_panel_in_step_with_the_item(self):
         self.window._queue_url("https://example.com/ticking.mp4", 0.0, "137")
@@ -479,27 +497,34 @@ class WindowPopupWiringTests(unittest.TestCase):
         status.downloaded = 100
         status.is_running = True
         self.window._refresh_running_queue()
-        assert self.window._download_popup is not None
-        self.assertEqual(self.window._download_popup.progress.value(), 25)
+        popup = self.window._download_popup
+        assert popup is not None
+        self.assertEqual(popup.progress.value(), 25)
 
     def test_pressing_start_on_a_failure_retries_it(self):
         manager = _StubManager()
         manager.output_dir = self.directory.name
-        self.window.manager = manager
+        self.window.manager = cast(Any, manager)
         self.window._queue_url("https://example.com/failed.mp4", 0.0, "137")
         status = self.window.queue.items[-1]
         status.error = "connection reset"
-        self.window._download_popup.refresh()
+        popup = self.window._download_popup
+        assert popup is not None
+        popup.refresh()
         self.window._start_popup_item()
         self.assertEqual(status.error, "")
-        self.window._runner_thread.join(timeout=5)
+        runner = self.window._runner_thread
+        assert runner is not None
+        runner.join(timeout=5)
 
     def test_an_item_out_of_retries_says_so_instead_of_doing_nothing(self):
         self.window._queue_url("https://example.com/spent.mp4", 0.0, "137")
         status = self.window.queue.items[-1]
         status.error = "connection reset"
         status.retry_count = status.max_retries
-        self.window._download_popup.refresh()
+        popup = self.window._download_popup
+        assert popup is not None
+        popup.refresh()
         self.window._start_popup_item()
         assert self.window._download_popup is not None
         self.assertIn(tr("popup.no_retries_left"), self.window._download_popup.detail_label.text())

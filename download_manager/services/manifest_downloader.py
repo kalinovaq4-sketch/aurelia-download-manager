@@ -8,6 +8,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -220,6 +221,7 @@ class ManifestDownloader(ManifestDownloaderProtocol):
                     stdout=subprocess.PIPE,
                     stderr=diagnostics,
                     text=True,
+                    errors="replace",
                     bufsize=1,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
@@ -278,6 +280,3 @@ class ManifestDownloader(ManifestDownloaderProtocol):
                 return " | ".join(detail.splitlines()[-5:]) if detail else "FFmpeg failed"
 
         return await loop.run_in_executor(None, run_ffmpeg_sync)
-
-
-import time

@@ -125,12 +125,12 @@ from .services import (
 )
 from .structured_logging import (
     LogContext,
-    StructuredLogger,
     correlation_context,
     get_logger,
     setup_logging,
 )
 from .watermark_remover import WatermarkConfig, WatermarkRemover
+from .webhook import NotificationEvent, NotificationManager, WebhookConfig, WebhookManager
 
 __all__ = [
     # Version
@@ -152,6 +152,28 @@ __all__ = [
     # Domain
     "DownloadItem",
     "DownloadState",
+    # Events
+    "ConversionCompleted",
+    "ConversionFailed",
+    "ConversionStarted",
+    "DomainEvent",
+    "DownloadCompleted",
+    "DownloadFailed",
+    "DownloadPaused",
+    "DownloadProgress",
+    "DownloadResumed",
+    "DownloadStarted",
+    "EventBus",
+    "ExtractionCompleted",
+    "ExtractionFailed",
+    "ExtractionStarted",
+    "QueueCompleted",
+    "QueueItemAdded",
+    "QueueItemRemoved",
+    "QueueStarted",
+    "async_event_handler",
+    "event_handler",
+    "get_event_bus",
     # Protocols
     "HttpDownloaderProtocol",
     "MediaExtractorProtocol",
@@ -186,6 +208,10 @@ __all__ = [
     "WatermarkError",
     # Observability
     "StructuredLogger",
+    "LogContext",
+    "correlation_context",
+    "get_logger",
+    "setup_logging",
     # HTTP
     "HTTPClient",
     "HTTPClientPool",
@@ -201,6 +227,12 @@ __all__ = [
     "ChecksumVerifier",
     "calculate_checksum",
     "verify_checksum",
+    # Health
+    "HealthChecker",
+    "HealthCheckResult",
+    "HealthReport",
+    "HealthStatus",
+    "get_health_checker",
     # Import/Export
     "import_queue",
     "import_queue_csv",
@@ -215,6 +247,12 @@ __all__ = [
     # Watermark
     "WatermarkConfig",
     "WatermarkRemover",
+    # Security
+    "InputSanitizer",
+    "RateLimiter",
+    "SecurityError",
+    "SecurityValidator",
+    "apply_security_headers",
     # Webhook
     "NotificationEvent",
     "NotificationManager",

@@ -48,10 +48,11 @@ import re
 from dataclasses import dataclass, field
 from typing import Literal
 
-from PySide6.QtCore import QEvent, QObject, QPropertyAnimation, QSize, QTimer
+from PySide6.QtCore import QEvent, QObject, QPropertyAnimation, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QGraphicsBlurEffect,
     QGraphicsOpacityEffect,
     QScrollBar,
@@ -72,7 +73,7 @@ def asset_path(name: str) -> str:
 Mode = Literal["light", "dark", "system"]
 
 ASSETS_DIR = resource_path("download_manager", "assets")
-_CURRENT_MODE: Mode = "light"
+_CURRENT_MODE: Mode = "dark"
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +92,7 @@ _PALETTES: dict[str, dict[str, str]] = {
         # Text
         "text_primary": "#0F172A",
         "text_secondary": "#475569",
-        "text_muted": "#94A3B8",
+        "text_muted": "#64748B",
         "text_inverse": "#FFFFFF",
         # Borders
         "border": "#E2E8F0",
@@ -137,7 +138,7 @@ _PALETTES: dict[str, dict[str, str]] = {
         # Text
         "text_primary": "#F8FAFC",
         "text_secondary": "#CBD5E1",
-        "text_muted": "#64748B",
+        "text_muted": "#94A3B8",
         "text_inverse": "#0F172A",
         # Borders
         "border": "#334155",
@@ -178,7 +179,24 @@ _PALETTES: dict[str, dict[str, str]] = {
 
 
 def _palette(mode: Mode) -> dict[str, str]:
-    return _PALETTES["light" if mode == "system" else mode]
+    resolved = _resolve_mode(mode)
+    return _PALETTES[resolved]
+
+
+def _resolve_mode(mode: Mode | None = None) -> Literal["light", "dark"]:
+    target = mode if mode is not None else _CURRENT_MODE
+    if target == "light":
+        return "light"
+    if target == "dark":
+        return "dark"
+    app = QApplication.instance()
+    if app is not None:
+        hints = QApplication.styleHints()
+        if hints is not None and hasattr(Qt, "ColorScheme"):
+            scheme = hints.colorScheme()
+            if scheme == Qt.ColorScheme.Light:
+                return "light"
+    return "dark"
 
 
 # ---------------------------------------------------------------------------
@@ -315,7 +333,11 @@ def radius(r: float) -> str:
     return f"{scale(r)}px"
 
 
-def fit_dialog_to_screen(dialog, preferred_width: int = 800, preferred_height: int = 600) -> None:
+def fit_dialog_to_screen(
+    dialog: QDialog,
+    preferred_width: int = 800,
+    preferred_height: int = 600,
+) -> None:
     """Resize and center *dialog* on the primary screen, respecting DPI scaling.
 
     Clamps dialog to screen available geometry with a borderless QScrollArea so
@@ -390,7 +412,10 @@ def tinted_icon_pixmap(name: str, logical_size: int, tint_color: str | None = No
     pixmap = QIcon(path).pixmap(QSize(size, size))
     if pixmap.isNull():
         return pixmap
-    accent = tint_color or "#0284C7"
+    if tint_color is None:
+        accent = "#38BDF8" if is_dark_theme() else "#0284C7"
+    else:
+        accent = tint_color
     painter = QPainter(pixmap)
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
     painter.fillRect(pixmap.rect(), QColor(accent))
@@ -488,25 +513,31 @@ def glass_blur(widget: QWidget, radius: float = 18.0) -> QGraphicsBlurEffect:
 
 
 # ---------------------------------------------------------------------------
-# Theme mode management (backwards compatible: locked to light)
+# Theme mode management (Midnight Navy Dark default + Enterprise Light)
 # ---------------------------------------------------------------------------
 
 
 def set_theme(mode: Mode) -> str:
-    """Set the active visual theme mode and return the resolved name.
-
-    Aurelia is locked to a single unified light palette, so any requested theme
-    resolves to ``"light"``.  The function still accepts legacy ``"dark"`` /
-    ``"system"`` values so existing callers do not break.
-    """
+    """Set the active visual theme mode and return the resolved mode name."""
     global _CURRENT_MODE
-    _CURRENT_MODE = "light"
-    return "light"
+    resolved = _resolve_mode(mode)
+    _CURRENT_MODE = resolved
+    return resolved
 
 
 def current_theme() -> Mode:
     """Return the resolved active theme name."""
-    return _CURRENT_MODE
+    return _resolve_mode(_CURRENT_MODE)
+
+
+def is_dark_theme() -> bool:
+    """Return True when the active resolved theme is Midnight Navy Dark."""
+    return current_theme() == "dark"
+
+
+def theme_color(key: str) -> str:
+    """Return a resolved colour token from the active theme palette."""
+    return Theme(mode=current_theme()).palette[key]
 
 
 # ---------------------------------------------------------------------------
@@ -1134,12 +1165,56 @@ def component_styles(theme: Theme | None = None) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_stylesheet(mode: Mode | None = None, theme: Theme | None = None) -> str:
-    """Render the complete Aurelia utility-suite stylesheet.
+_DARK_TO_LIGHT_COLOUR_MAP: dict[str, str] = {
+    "#0B1220": "#F1F5F9",
+    "#111827": "#F8FAFC",
+    "#131C2E": "#FFFFFF",
+    "#182236": "#F8FAFC",
+    "#1A263D": "#F8FAFC",
+    "#0F172A": "#E2E8F0",
+    "#1E293B": "#EEF2F6",
+    "#23324D": "#E2E8F0",
+    "#2D3F5E": "#CBD5E1",
+    "#33486B": "#94A3B8",
+    "#334155": "#CBD5E1",
+    "#F8FAFC": "#0F172A",
+    "#CBD5E1": "#475569",
+    "#94A3B8": "#64748B",
+    "#08203E": "#0F294A",
+    "#02569B": "#0369A1",
+    "#0088FF": "#0284C7",
+    "#38BDF8": "#0284C7",
+    "#0C4A6E": "#E0F2FE",
+    "#0369A1": "#0284C7",
+    "#064E3B": "#DCFCE7",
+    "#34D399": "#15803D",
+    "#10B981": "#15803D",
+    "#451A03": "#FEF3C7",
+    "#F59E0B": "#B45309",
+    "#FBBF24": "#B45309",
+    "#450A0A": "#FEE2E2",
+    "#F87171": "#B91C1C",
+    "#EF4444": "#B91C1C",
+    "rgba(14, 165, 233, 0.14)": "rgba(2, 132, 199, 0.12)",
+}
 
-    This now loads the static styles.qss file for consistency and maintainability.
-    The mode parameter is kept for API compatibility but the design is Light Mode only.
-    """
+_LIGHT_COLOUR_PATTERN = re.compile(
+    "|".join(re.escape(k) for k in sorted(_DARK_TO_LIGHT_COLOUR_MAP, key=len, reverse=True)),
+    re.IGNORECASE,
+)
+_LIGHT_LOOKUP = {k.lower(): v for k, v in _DARK_TO_LIGHT_COLOUR_MAP.items()}
+
+
+def _apply_light_palette(stylesheet: str) -> str:
+    """Translate canonical Midnight Navy tokens to the Enterprise Light palette."""
+    return _LIGHT_COLOUR_PATTERN.sub(
+        lambda m: _LIGHT_LOOKUP.get(m.group(0).lower(), m.group(0)),
+        stylesheet,
+    )
+
+
+def build_stylesheet(mode: Mode | None = None, theme: Theme | None = None) -> str:
+    """Render the complete Aurelia enterprise stylesheet for the active theme."""
     from download_manager.resources import resource_path
 
     qss_path = resource_path("download_manager", "ui", "styles.qss")
@@ -1154,6 +1229,9 @@ def build_stylesheet(mode: Mode | None = None, theme: Theme | None = None) -> st
             qss_path,
         )
         return ""
+    resolved = _resolve_mode(theme.mode if theme is not None else mode)
+    if resolved == "light":
+        stylesheet = _apply_light_palette(stylesheet)
     return re.sub(
         r"(?<![\w.])(\d+)px\b",
         lambda match: f"{scale(int(match.group(1)))}px",
@@ -1441,3 +1519,11 @@ ROW_SELECTED_HIGHLIGHT = "rgba(14, 165, 233, 0.14)"
 NAVY_RGB = "11, 18, 32"
 AZURE_RGB = "56, 189, 248"
 SKY_RGB = "14, 165, 233"
+
+# Additional Midnight & Enterprise Light tokens
+DARK_BADGE_RUNNING_BG = "#0C4A6E"
+LIGHT_MODE_HEADER_START = "#0F294A"
+LIGHT_MODE_ERROR_BG = "#FEE2E2"
+LIGHT_MODE_SELECTED_BG = "rgba(2, 132, 199, 0.12)"
+LIGHT_MODE_PRIMARY_HOVER = "#0EA5E9"
+LIGHT_MODE_SUCCESS_BORDER = "#86EFAC"

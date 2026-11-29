@@ -160,13 +160,15 @@ class DownloadManagerEdgeTests(unittest.TestCase):
 
         manager = DownloadManager()
         manager.watermark_remover = WatermarkRemover(enabled=True)
-        with patch.object(manager.watermark_remover, "should_process", return_value=True):
-            with patch.object(
+        with (
+            patch.object(manager.watermark_remover, "should_process", return_value=True),
+            patch.object(
                 manager.watermark_remover,
                 "remove_watermark",
                 side_effect=RuntimeError("ffmpeg failed"),
-            ):
-                result = manager._maybe_remove_watermark("video.mp4")
+            ),
+        ):
+            result = manager._maybe_remove_watermark("video.mp4")
         self.assertEqual(result, "video.mp4")
 
 

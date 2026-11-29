@@ -1,8 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import tempfile
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
+from typing import Any, TypeVar
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 # Isolate the suite from the developer's real Aurelia profile. Must run before
 # any download_manager import so module-level defaults pick up the env vars.
@@ -13,22 +20,14 @@ os.environ.setdefault("DOWNLOAD_MANAGER_DIR", str(_SANDBOX / "downloads"))
 os.environ.setdefault("DOWNLOAD_MANAGER_QUEUE_PATH", str(_SANDBOX / "queue.json"))
 os.environ.setdefault("DOWNLOAD_MANAGER_COOKIE_JAR", str(_SANDBOX / "cookies.sqlite"))
 
-import asyncio
-from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import asynccontextmanager, contextmanager
-from typing import Any, TypeVar
-from unittest.mock import AsyncMock, MagicMock, patch
-
-import pytest
-
-from download_manager.config_v2 import DownloadSettings, NetworkSettings, YtDlpSettings
-from download_manager.domain.models import DownloadItem, DownloadState
-from download_manager.protocols import (
+from download_manager.config_v2 import DownloadSettings, NetworkSettings, YtDlpSettings  # noqa: E402
+from download_manager.domain.models import DownloadItem, DownloadState  # noqa: E402
+from download_manager.protocols import (  # noqa: E402
     DownloadResult,
     FormatChoice,
     FormatProbeResult,
 )
-from download_manager.structured_logging import StructuredLogger, get_logger
+from download_manager.structured_logging import StructuredLogger, get_logger  # noqa: E402
 
 T = TypeVar("T")
 

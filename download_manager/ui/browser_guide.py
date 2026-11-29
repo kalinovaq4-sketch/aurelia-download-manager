@@ -29,6 +29,7 @@ that a windowed build never shows. This dialog is that instruction, on screen.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import sys
@@ -84,10 +85,8 @@ def _reveal_folder(path: Path) -> None:
         return
 
     opener = "open" if sys.platform == _DARWIN else "xdg-open"
-    try:
+    with contextlib.suppress(OSError):
         subprocess.Popen([opener, str(path)])
-    except OSError:
-        pass
 
 
 class BrowserGuideDialog(QDialog):

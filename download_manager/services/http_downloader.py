@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import random
 import socket
@@ -13,7 +14,7 @@ import aiohttp
 
 from ..config_models import NetworkConfig
 from ..core.cancel_token import CancelToken
-from ..exceptions import DownloadError, HTTPError, NetworkError
+from ..exceptions import CancelledError, DownloadError, HTTPError, NetworkError
 from ..protocols import DownloadResult, HttpDownloaderProtocol
 
 logger = logging.getLogger(__name__)
@@ -57,14 +58,10 @@ def compute_backoff_delay(
 
 
 def _tune_socket(sock: socket.socket) -> None:
-    try:
+    with contextlib.suppress(OSError):
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    except OSError:
-        pass
-    try:
+    with contextlib.suppress(OSError):
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
-    except OSError:
-        pass
 
 
 class HttpDownloader(HttpDownloaderProtocol):
@@ -190,13 +187,17 @@ class HttpDownloader(HttpDownloaderProtocol):
                 if progress:
                     progress(total_downloaded, total_size)
 
+        def _segment_progress_cb(index: int, d: int) -> None:
+            asyncio.create_task(segment_progress_cb(index, d))
+
         async def steal_work(completed_idx: int) -> SegmentRange | None:
             async with lock:
                 best_idx = -1
                 best_remaining = 0
-                for idx, (start, end) in enumerate(ranges):
+                for idx, rng in enumerate(ranges):
                     if idx in workers_completed or idx not in active_tasks:
                         continue
+                    start, end = rng.start, rng.end
                     prog = segment_progress[idx]
                     remaining = (end - start + 1) - prog
                     if remaining > best_remaining:
@@ -206,7 +207,8 @@ class HttpDownloader(HttpDownloaderProtocol):
                 if best_idx == -1 or best_remaining < 2 * 1024 * 1024:
                     return None
 
-                start, end = ranges[best_idx]
+                stolen_range = ranges[best_idx]
+                start, end = stolen_range.start, stolen_range.end
                 prog = segment_progress[best_idx]
                 current_pos = start + prog
                 if current_pos >= end:
@@ -241,7 +243,7 @@ class HttpDownloader(HttpDownloaderProtocol):
                         destination,
                         current_range.start,
                         current_range.end,
-                        lambda d: asyncio.create_task(segment_progress_cb(index, d)),
+                        lambda d: _segment_progress_cb(index, d),
                         cancel,
                         headers,
                     )

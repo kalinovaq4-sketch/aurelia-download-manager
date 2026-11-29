@@ -51,10 +51,9 @@ def _schtasks_not_found(exc: subprocess.CalledProcessError) -> bool:
     not be reported as a failure for an operation that is already satisfied.
     """
     output = (exc.stderr or b"") + (exc.stdout or b"")
-    if isinstance(output, bytes):
-        text = output.decode("utf-8", "ignore")
-    else:  # pragma: no cover - defensive
-        text = str(output)
+    text = (
+        output.decode("utf-8", "ignore") if isinstance(output, bytes) else str(output)
+    )  # pragma: no cover - defensive
     lowered = text.lower()
     return "cannot find" in lowered or "not found" in lowered or "no tasks" in lowered
 

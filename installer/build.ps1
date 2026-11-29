@@ -170,8 +170,8 @@ try {
     $WizardImageDirectory = Join-Path $BuildRoot "wizard"
     $env:QT_QPA_PLATFORM = "offscreen"
     Invoke-Native $Python @("installer\make_wizard_images.py", $WizardImageDirectory) "Failed to render the Inno Setup wizard images."
-    $wizardImage = Join-Path $WizardImageDirectory "installer_sidebar.bmp"
-    $wizardSmallImage = Join-Path $WizardImageDirectory "installer_header.bmp"
+    $wizardImage = Join-Path $WizardImageDirectory "wizard.bmp"
+    $wizardSmallImage = Join-Path $WizardImageDirectory "wizard_small.bmp"
     foreach ($image in @($wizardImage, $wizardSmallImage)) {
         if (-not (Test-Path $image)) {
             throw "The wizard image was not produced at $image"
@@ -229,8 +229,8 @@ try {
     $generated = $generated.Replace('OutputDir=installer\dist', "OutputDir=$OutputDirectory")
     $generated = $generated.Replace('LicenseFile=LICENSE.txt', "LicenseFile=$Root\LICENSE.txt")
     $generated = $generated.Replace('SetupIconFile=Aurelia.ico', "SetupIconFile=$Icon")
-    $generated = $generated.Replace('WizardImageFile=assets\installer_sidebar.bmp', "WizardImageFile=$wizardImage")
-    $generated = $generated.Replace('WizardSmallImageFile=assets\installer_header.bmp', "WizardSmallImageFile=$wizardSmallImage")
+    $generated = $generated.Replace('WizardImageFile=installer\wizard.bmp', "WizardImageFile=$wizardImage")
+    $generated = $generated.Replace('WizardSmallImageFile=installer\wizard_small.bmp', "WizardSmallImageFile=$wizardSmallImage")
     $generated = $generated.Replace('Source: "dist\AureliaDownloadManager\*"', "Source: `"$Payload\*`"")
     $generated = $generated.Replace('Source: "LICENSE.txt"', "Source: `"$Root\LICENSE.txt`"")
     $generated = $generated.Replace('Source: "THIRD_PARTY_NOTICES.txt"', "Source: `"$Root\THIRD_PARTY_NOTICES.txt`"")

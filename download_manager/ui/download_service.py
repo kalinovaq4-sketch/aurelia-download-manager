@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
@@ -28,9 +30,9 @@ class DownloadWorker(QRunnable):
         service: Any,
         item: DownloadStatus,
         output_dir: str,
-        on_progress: callable,
-        on_finished: callable,
-        on_error: callable,
+        on_progress: Callable,
+        on_finished: Callable,
+        on_error: Callable,
     ):
         super().__init__()
         self.setAutoDelete(True)
@@ -122,7 +124,7 @@ class DownloadService(QObject):
         """Start a single download item."""
         from download_manager.core.cancel_token import CancelToken
 
-        cancel_token = CancelToken()
+        CancelToken()
         item.ensure_cancel_event().clear()
         item.is_running = True
         item.is_paused = False
@@ -136,13 +138,13 @@ class DownloadService(QObject):
         worker = DownloadWorker(
             service=self,
             item=item,
-            output_dir=self._config.output_directory,
+            output_dir=str(self._config.output_directory),
             on_progress=self._on_progress,
             on_finished=self._on_finished,
             on_error=self._on_error,
         )
 
-        self._active_workers[id(item)] = worker
+        self._active_workers[str(id(item))] = worker
         self._thread_pool.start(worker)
 
     def _on_progress(self, item: DownloadStatus, downloaded: int, total: int) -> None:
@@ -162,11 +164,12 @@ class DownloadService(QObject):
 
         # Apply watermark removal if enabled
         if self._watermark.enabled and self._watermark.should_process(Path(result_path)):
-            result_path = self._watermark.remove_watermark(Path(result_path))
-            item.destination = result_path
+            watermarked_path = self._watermark.remove_watermark(Path(result_path))
+            result_path = str(watermarked_path)
+        item.destination = str(result_path)
 
         self._queue.save_to_file(self._queue.storage_path)
-        self._active_workers.pop(id(item), None)
+        self._active_workers.pop(str(id(item)), None)
         self.download_finished.emit(item, result_path)
 
     def _on_error(self, item: DownloadStatus, error: str) -> None:
@@ -174,7 +177,7 @@ class DownloadService(QObject):
         item.is_paused = True
         item.error = error
         self._queue.save_to_file(self._queue.storage_path)
-        self._active_workers.pop(id(item), None)
+        self._active_workers.pop(str(id(item)), None)
         self.download_failed.emit(item, error)
 
     @Slot(object)

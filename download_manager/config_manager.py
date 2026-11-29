@@ -23,11 +23,16 @@
 from __future__ import annotations
 
 import logging
-import sys
 from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import tomllib as tomli
+
+    import tomli_w
+    import yaml
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +44,9 @@ except ImportError:
     HAS_YAML = False
 
 try:
-    import tomli_w
+    import tomllib as tomli  # type: ignore[import-not-found]
 
-    if sys.version_info >= (3, 11):
-        import tomllib as tomli  # type: ignore[import-not-found]
-    else:
-        import tomli  # type: ignore[import-not-found]
+    import tomli_w
 
     HAS_TOML = True
 except ImportError:
@@ -54,10 +56,10 @@ except ImportError:
 DEFAULT_CONFIG = {
     "download": {
         "output_directory": "~/Downloads",
-        "workers": 16,
-        "timeout": 60,
-        "chunk_size": 262144,
-        "concat_buffer": 8388608,
+        "workers": 256,
+        "timeout": 300,
+        "chunk_size": 16777216,
+        "concat_buffer": 67108864,
         "max_speed": 0,
         "verify_ssl": True,
         "follow_redirects": True,
@@ -70,6 +72,7 @@ DEFAULT_CONFIG = {
         "proxy": "",
         "proxy_auth": "",
         "rate_limit_domains": "",
+        "max_concurrent_downloads": 1024,
         "custom_headers": "",
         "bandwidth_schedule": "",
     },
@@ -124,12 +127,14 @@ def load_config(path: str | Path | None = None) -> dict[str, Any]:
     if path.suffix.lower() in {".yaml", ".yml"}:
         if not HAS_YAML:
             raise RuntimeError("PyYAML required for YAML config. Install with: pip install pyyaml")
+
         config = yaml.safe_load(content)
     elif path.suffix.lower() == ".toml":
         if not HAS_TOML:
             raise RuntimeError(
                 "tomli required for TOML config. Install with: pip install tomli tomli-w"
             )
+
         config = tomli.loads(content)
     else:
         raise ValueError(f"Unsupported config format: {path.suffix}")
@@ -156,6 +161,7 @@ def save_config(config: dict[str, Any], path: str | Path) -> str:
             raise RuntimeError(
                 "tomli-w required for TOML config. Install with: pip install tomli-w"
             )
+
         content = tomli_w.dumps(config)
     else:
         raise ValueError(f"Unsupported config format: {path.suffix}")

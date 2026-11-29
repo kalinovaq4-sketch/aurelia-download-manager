@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 from typing import Any
@@ -34,24 +35,28 @@ DEFAULT_QUEUE_PATH = Path(
     os.environ.get("DOWNLOAD_MANAGER_QUEUE_PATH", Path.home() / ".download_manager" / "queue.json")
 )
 
-# Hyper-speed engine defaults
-DEFAULT_WORKERS = int(os.environ.get("DOWNLOAD_MANAGER_WORKERS", "32"))
-DEFAULT_MAX_WORKERS = int(os.environ.get("DOWNLOAD_MANAGER_MAX_WORKERS", "32"))
-DEFAULT_TIMEOUT = int(os.environ.get("DOWNLOAD_MANAGER_TIMEOUT", "120"))
-# 1 MB chunk size for maximum throughput (aligned reads/writes)
-DEFAULT_CHUNK_SIZE = int(os.environ.get("DOWNLOAD_MANAGER_CHUNK_SIZE", str(1024 * 1024)))
-DEFAULT_CONCAT_BUFFER = int(os.environ.get("DOWNLOAD_MANAGER_CONCAT_BUFFER", str(4 * 1024 * 1024)))
+# Hyper-speed engine defaults (SUPERLUMINAL MODE - UNLIMITED)
+DEFAULT_WORKERS = int(os.environ.get("DOWNLOAD_MANAGER_WORKERS", "256"))
+DEFAULT_MAX_WORKERS = int(os.environ.get("DOWNLOAD_MANAGER_MAX_WORKERS", "512"))
+# Max concurrent FILE downloads (separate from workers = segments per file)
+DEFAULT_MAX_CONCURRENT_DOWNLOADS = int(
+    os.environ.get("DOWNLOAD_MANAGER_MAX_CONCURRENT_DOWNLOADS", "1024")
+)
+DEFAULT_TIMEOUT = int(os.environ.get("DOWNLOAD_MANAGER_TIMEOUT", "300"))
+# 16 MB chunk size for maximum throughput (aligned reads/writes)
+DEFAULT_CHUNK_SIZE = int(os.environ.get("DOWNLOAD_MANAGER_CHUNK_SIZE", str(16 * 1024 * 1024)))
+DEFAULT_CONCAT_BUFFER = int(os.environ.get("DOWNLOAD_MANAGER_CONCAT_BUFFER", str(64 * 1024 * 1024)))
 DEFAULT_MAX_DOWNLOAD_SPEED = max(0, int(os.environ.get("DOWNLOAD_MANAGER_MAX_SPEED", "0")))
 
-# yt-dlp accelerated fragment download settings (ultra-fast)
+# yt-dlp accelerated fragment download settings (superluminal)
 DEFAULT_YT_DLP_CONCURRENT_FRAGMENTS = int(
-    os.environ.get("DOWNLOAD_MANAGER_YTDLP_CONCURRENT_FRAGMENTS", "24")
+    os.environ.get("DOWNLOAD_MANAGER_YTDLP_CONCURRENT_FRAGMENTS", "128")
 )
 DEFAULT_YT_DLP_BUFFER_SIZE = int(
-    os.environ.get("DOWNLOAD_MANAGER_YTDLP_BUFFER_SIZE", str(1024 * 1024))
+    os.environ.get("DOWNLOAD_MANAGER_YTDLP_BUFFER_SIZE", str(16 * 1024 * 1024))
 )
 DEFAULT_YT_DLP_HTTP_CHUNK_SIZE = int(
-    os.environ.get("DOWNLOAD_MANAGER_YTDLP_HTTP_CHUNK_SIZE", str(16 * 1024 * 1024))
+    os.environ.get("DOWNLOAD_MANAGER_YTDLP_HTTP_CHUNK_SIZE", str(200 * 1024 * 1024))
 )
 DEFAULT_YT_DLP_RETRIES = int(os.environ.get("DOWNLOAD_MANAGER_YTDLP_RETRIES", "10"))
 
@@ -130,10 +135,8 @@ def parse_rate_limit_domains(rate_str: str) -> dict[str, int]:
         part = part.strip()
         if ":" in part:
             domain, limit = part.split(":", 1)
-            try:
+            with contextlib.suppress(ValueError):
                 result[domain.strip().lower()] = max(0, int(limit.strip()))
-            except ValueError:
-                pass
     return result
 
 

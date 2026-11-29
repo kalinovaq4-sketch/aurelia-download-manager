@@ -7,11 +7,10 @@
   const STYLE_ID = "aurelia-capture-style";
   const ROOT_CLASS = "aurelia-root";
   const BADGE_CLASS = "aurelia-badge";
-  const POPOVER_CLASS = "aurelia-popover";
+  const DROPDOWN_CLASS = "aurelia-dropdown";
 
   const D = window.AureliaMediaDetector;
 
-  // Hosts whose <video> is a DRM stream or a live call rather than a file.
   const SKIP_HOSTS = [
     "meet.google.com", "zoom.us", "webex.com", "teams.microsoft.com",
     "twitch.tv", "netflix.com", "hulu.com", "disneyplus.com",
@@ -44,125 +43,87 @@
     .${BADGE_CLASS}:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
     .${BADGE_CLASS} svg { width: 15px; height: 15px; flex: none; }
 
-    .${POPOVER_CLASS} {
+    .${DROPDOWN_CLASS} {
       position: fixed;
-      width: 420px; max-height: 640px;
+      width: 340px; max-height: 520px;
       display: flex; flex-direction: column;
-      background: #0f1117; color: #e2e8f0;
-      border: 1px solid rgba(255,255,255,0.09); border-radius: 14px;
-      box-shadow: 0 32px 96px rgba(0,0,0,0.62);
+      background: #0B1220; color: #e2e8f0;
+      border: 1px solid rgba(0, 136, 255, 0.35); border-radius: 12px;
+      box-shadow: 0 32px 96px rgba(0,0,0,0.7);
       overflow: hidden;
-      animation: aurelia-pop 200ms cubic-bezier(0.16, 1, 0.3, 1);
+      animation: aurelia-pop 180ms cubic-bezier(0.16, 1, 0.3, 1);
     }
     @keyframes aurelia-pop {
-      from { opacity: 0; transform: translateY(-8px) scale(0.96); }
+      from { opacity: 0; transform: translateY(-6px) scale(0.97); }
       to   { opacity: 1; transform: none; }
     }
 
-    /* ---------- Header / file info ---------- */
-    .aurelia-info { padding: 20px 20px 16px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+    .aurelia-info { padding: 14px 16px 10px; border-bottom: 1px solid rgba(0, 136, 255, 0.15); }
     .aurelia-info-icon {
-      flex: none; width: 44px; height: 44px; border-radius: 10px;
-      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+      flex: none; width: 36px; height: 36px; border-radius: 9px;
+      background: linear-gradient(135deg, #0088FF 0%, #0066CC 100%);
       display: grid; place-items: center;
-      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+      box-shadow: 0 4px 12px rgba(0, 136, 255, 0.35);
     }
-    .aurelia-info-icon svg { width: 22px; height: 22px; fill: none; stroke: #fff; stroke-width: 2.5; }
+    .aurelia-info-icon svg { width: 18px; height: 18px; fill: none; stroke: #fff; stroke-width: 2.5; }
     .aurelia-info-main { flex: 1; min-width: 0; }
     .aurelia-info-name {
-      font-size: 15px; font-weight: 700; color: #fff; line-height: 1.35;
+      font-size: 13px; font-weight: 700; color: #fff; line-height: 1.35;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-      margin-bottom: 4px;
+      margin-bottom: 3px;
     }
     .aurelia-info-meta {
-      display: flex; gap: 14px; font-size: 12.5px; color: #94a3b8; line-height: 1.4;
+      display: flex; gap: 10px; font-size: 11px; color: #64748b; line-height: 1.4;
     }
     .aurelia-info-meta span { white-space: nowrap; }
 
-    /* ---------- Close ---------- */
     .aurelia-close {
-      position: absolute; top: 12px; right: 12px;
-      width: 30px; height: 30px; border: 0; border-radius: 8px;
-      background: rgba(255,255,255,0.06); color: #94a3b8; font-size: 17px; line-height: 1;
+      position: absolute; top: 8px; right: 8px;
+      width: 26px; height: 26px; border: 0; border-radius: 7px;
+      background: rgba(255,255,255,0.06); color: #94a3b8; font-size: 15px; line-height: 1;
       cursor: pointer; display: grid; place-items: center;
       transition: background 120ms ease, color 120ms ease;
     }
     .aurelia-close:hover { background: rgba(255,255,255,0.12); color: #fff; }
 
-    /* ---------- Format list ---------- */
-    .aurelia-body { overflow-y: auto; padding: 16px 20px; }
-    .aurelia-empty { padding: 24px; font-size: 13.5px; color: #94a3b8; text-align: center; }
+    .aurelia-body { overflow-y: auto; padding: 8px 10px 12px; }
+    .aurelia-empty { padding: 16px; font-size: 12px; color: #64748b; text-align: center; }
     .aurelia-empty[data-tone="error"] { color: #fca5a5; }
 
-    .aurelia-row {
-      display: flex; align-items: center; gap: 12px;
-      width: 100%; padding: 11px 14px;
-      border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; background: transparent;
-      color: #e2e8f0; font-size: 13.5px; cursor: pointer;
-      transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    .aurelia-format-row {
+      display: flex; align-items: center; gap: 10px;
+      width: 100%; padding: 10px 12px;
+      border: 1px solid rgba(255,255,255,0.05); border-radius: 8px; background: transparent;
+      color: #e2e8f0; font-size: 12.5px; cursor: pointer;
+      transition: background 100ms ease, border-color 100ms ease;
     }
-    .aurelia-row:hover { background: rgba(255,255,255,0.03); border-color: rgba(255,255,255,0.10); }
-    .aurelia-row:focus-visible { outline: 2px solid #60a5fa; outline-offset: -2px; }
-    .aurelia-row[aria-disabled="true"] { opacity: 0.5; cursor: default; }
-    .aurelia-row[aria-selected="true"] {
-      background: rgba(37, 99, 235, 0.08);
-      border-color: #3b82f6;
-      box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.25) inset;
+    .aurelia-format-row:hover {
+      background: rgba(0, 136, 255, 0.12);
+      border-color: rgba(0, 136, 255, 0.25);
     }
-    .aurelia-radio {
-      flex: none; width: 20px; height: 20px; border: 2px solid rgba(255,255,255,0.20);
-      border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
-      transition: border-color 140ms ease, background 140ms ease;
-    }
-    .aurelia-row[aria-selected="true"] .aurelia-radio {
-      border-color: #2563eb; background: #2563eb;
-    }
-    .aurelia-radio-inner {
-      width: 8px; height: 8px; border-radius: 50%; background: #fff;
-      opacity: 0; transform: scale(0.6);
-      transition: opacity 140ms ease, transform 140ms ease;
-    }
-    .aurelia-row[aria-selected="true"] .aurelia-radio-inner {
-      opacity: 1; transform: scale(1);
-    }
-    .aurelia-row-main { min-width: 0; flex: 1; }
-    .aurelia-q { font-weight: 600; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .aurelia-meta { margin-top: 2px; font-size: 11.5px; color: #64748b; line-height: 1.3; }
-    .aurelia-size { flex: none; font-size: 12.5px; color: #94a3b8; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .aurelia-chip {
-      flex: none; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
-      padding: 2px 8px; border-radius: 4px;
-    }
-    .aurelia-row[aria-selected="true"] .aurelia-chip { background: #2563eb; color: #fff; }
-    .aurelia-row:not([aria-selected="true"]) .aurelia-chip { background: rgba(255,255,255,0.06); color: #94a3b8; }
+    .aurelia-format-row:focus-visible { outline: 2px solid #0088FF; outline-offset: -2px; }
+    .aurelia-format-row[aria-disabled="true"] { opacity: 0.4; cursor: default; }
 
-    /* ---------- Footer ---------- */
-    .aurelia-footer {
-      border-top: 1px solid rgba(255,255,255,0.06);
-      padding: 16px 20px 20px;
-      display: flex; flex-direction: column; gap: 10px;
+    .aurelia-format-main { min-width: 0; flex: 1; }
+    .aurelia-format-label { font-weight: 600; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .aurelia-format-meta { margin-top: 1px; font-size: 10.5px; color: #64748b; line-height: 1.3; }
+    .aurelia-format-size { flex: none; font-size: 11.5px; color: #94a3b8; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+    .aurelia-format-chip {
+      flex: none; font-size: 8.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+      padding: 1px 6px; border-radius: 3px;
+      background: rgba(0, 136, 255, 0.15); color: #0088FF;
     }
-    .aurelia-save {
-      font-size: 12px; color: #94a3b8; display: flex; align-items: center; gap: 6px;
+
+    .aurelia-state {
+      display: flex; align-items: center; gap: 8px;
+      padding: 12px; color: #64748b; font-size: 12px;
     }
-    .aurelia-save svg { width: 13px; height: 13px; flex-shrink: 0; }
-    .aurelia-start {
-      display: flex; align-items: center; justify-content: center; gap: 8px;
-      width: 100%; padding: 12px 18px;
-      border: 0; border-radius: 10px; background: #2563eb;
-      color: #fff; font-size: 14.5px; font-weight: 700; letter-spacing: 0.01em;
-      cursor: pointer;
-      box-shadow: 0 6px 16px rgba(37, 99, 235, 0.4);
-      transition: background 150ms ease, transform 150ms ease, box-shadow 150ms ease;
-    }
-    .aurelia-start:hover:not([disabled]) { background: #1d4ed8; box-shadow: 0 8px 20px rgba(37, 99, 235, 0.5); transform: translateY(-1px); }
-    .aurelia-start:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
-    .aurelia-start:disabled { background: #334155; color: #94a3b8; box-shadow: none; cursor: default; transform: none; }
-    .aurelia-hint { font-size: 11.5px; color: #64748b; text-align: center; line-height: 1.4; }
+    .aurelia-state[data-tone="error"] { color: #fca5a5; }
     .aurelia-spinner {
-      width: 16px; height: 16px; border-radius: 50%;
-      border: 2px solid rgba(255,255,255,0.18); border-top-color: #fff;
-      animation: aurelia-spin 700ms linear infinite;
+      width: 14px; height: 14px; border-radius: 50%;
+      border: 2px solid rgba(255,255,255,0.15); border-top-color: #0088FF;
+      animation: aurelia-spin 650ms linear infinite;
     }
     @keyframes aurelia-spin { to { transform: rotate(360deg); } }
   `;
@@ -193,7 +154,7 @@
   }
 
   function formatBytes(bytes) {
-    if (!bytes) return "";
+    if (!bytes || bytes < 50 * 1024) return "";
     const units = ["B", "KB", "MB", "GB"];
     let value = bytes;
     let unit = 0;
@@ -202,13 +163,6 @@
       unit += 1;
     }
     return value.toFixed(value < 10 && unit > 0 ? 1 : 0) + " " + units[unit];
-  }
-
-  function formatDuration(seconds) {
-    if (!seconds || seconds <= 0) return "";
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    return mins + ":" + String(secs).padStart(2, "0");
   }
 
   function resolveLiveTarget(target) {
@@ -225,124 +179,16 @@
     'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>';
 
-  // ---------------------------------------------------------------------
-  // Detection
-  // ---------------------------------------------------------------------
-
-  /** Every media element on the page, piercing open shadow roots. */
-  function findMediaElements() {
-    const found = [];
-    const visit = (node) => {
-      if (!node || found.length >= D.MAX_CANDIDATES) return;
-      if (node.nodeType !== 1) return;
-      const tag = node.tagName;
-      if (tag === "VIDEO" || tag === "AUDIO") {
-        found.push(node);
-        if (found.length >= D.MAX_CANDIDATES) return;
-      }
-      if (node.shadowRoot) visit(node.shadowRoot);
-      const children = node.children || [];
-      for (let i = 0; i < children.length; i += 1) visit(children[i]);
-    };
-    visit(document.body || document.documentElement);
-    return found;
-  }
-
-  /** Direct media file URLs linked from the page, best first. */
-  function findDirectMedia() {
-    if (!window.AureliaPageGrabber) return [];
-    const urls = window.AureliaPageGrabber.collect(document, location.href) || [];
-    return urls.filter((url) => D.isDirectMedia(url)).slice(0, D.MAX_CANDIDATES);
-  }
-
-  /** The media element's own source, if it is a real file rather than a blob. */
-  function elementMediaUrl(element) {
-    const sources = element.querySelectorAll ? element.querySelectorAll("source[src]") : [];
-    for (let i = 0; i < sources.length; i += 1) {
-      const src = sources[i].src || sources[i].getAttribute("src");
-      if (src && !D.isOpaqueStream(src) && D.isDirectMedia(src)) return src;
-    }
-    const own = element.src || element.currentSrc;
-    if (own && !D.isOpaqueStream(own) && D.isDirectMedia(own)) return own;
-    return "";
-  }
-
-  // ---------------------------------------------------------------------
-  // Badges
-  // ---------------------------------------------------------------------
-
-  // Badges live on the body and track their player with fixed positioning.
-  // Appending into the player itself is far more fragile: complex players
-  // rewrite their own DOM, and forcing a positioning context on them can
-  // break the layout of the page.
   const anchors = [];
-  let selectedChoice = null;
-  let selectedUrl = null;
 
-  function updateStartButton() {
-    const start = document.querySelector(".aurelia-start");
-    if (start) start.disabled = !selectedChoice;
-  }
+  const probeCache = new Map();
 
-  function selectRow(row, choice, url) {
-    const body = row.closest(".aurelia-body");
-    if (body) {
-      body.querySelectorAll(".aurelia-row").forEach((r) => {
-        r.removeAttribute("aria-selected");
-      });
-    }
-    row.setAttribute("aria-selected", "true");
-    selectedChoice = choice;
-    selectedUrl = url;
-    updateStartButton();
-  }
-
-  function addStartButton(footer, target, entry) {
-    const existing = footer.querySelector(".aurelia-start");
-    if (existing) existing.remove();
-
-    const start = document.createElement("button");
-    start.className = "aurelia-start";
-    start.type = "button";
-    start.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M5 3l14 9-14 9z"/></svg>Start download';
-    start.disabled = true;
-
-    start.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if (!selectedChoice || !selectedUrl) return;
-      if (entry.navigationHref !== location.href) {
-        handleNavigation();
-        return;
-      }
-      const liveTarget = resolveLiveTarget(target);
-      if (liveTarget.url !== selectedUrl) {
-        closeAll();
-        return;
-      }
-      const requestId = Date.now();
-      start.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" fill="none" stroke-dasharray="10 15" stroke-dashoffset="25" /><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>Starting…';
-      start.disabled = true;
-      send({
-        type: "AURELIA_DOWNLOAD",
-        url: liveTarget.url,
-        requestId,
-        format: selectedChoice.selector || "",
-        convert_profile: selectedChoice.has_video ? "" : "mp3",
-        convert_quality: selectedChoice.has_video ? "" : "192k",
-      }).then(() => {
-        closeAll();
-      }).catch(() => {
-        start.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M5 3l14 9-14 9z"/></svg>Start download';
-        start.disabled = false;
-      });
+  function closeAll() {
+    anchors.forEach((entry) => {
+      entry.open = false;
+      entry.dropdown.hidden = true;
+      entry.dropdown.textContent = "";
     });
-
-    footer.appendChild(start);
-
-    const hint = document.createElement("div");
-    hint.className = "aurelia-hint";
-    hint.textContent = "Select a format, then press Start download.";
-    footer.appendChild(hint);
   }
 
   function makeBadge(label, target) {
@@ -353,31 +199,32 @@
     button.className = BADGE_CLASS;
     button.type = "button";
     button.title = "Download with Aurelia";
-    button.innerHTML = ICON_DOWNLOAD + "<span></span>";
-    button.querySelector("span").textContent = label;
+    button.innerHTML = ICON_DOWNLOAD + "<span>Download with Aurelia</span>";
     host.appendChild(button);
 
-    const popover = document.createElement("div");
-    popover.className = POPOVER_CLASS;
-    popover.setAttribute("role", "dialog");
-    popover.hidden = true;
-    host.appendChild(popover);
+    const dropdown = document.createElement("div");
+    dropdown.className = DROPDOWN_CLASS;
+    dropdown.setAttribute("role", "menu");
+    dropdown.hidden = true;
+    host.appendChild(dropdown);
+
+    const entry = {
+      host,
+      dropdown,
+      anchor: target.anchor || null,
+      target,
+      open: false,
+      requestId: null,
+      navigationHref: "",
+      probePromise: null,
+    };
+    anchors.push(entry);
 
     button.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      togglePopover(host, popover, target);
+      toggleDropdown(host, dropdown, target);
     });
-
-    const entry = {
-      host,
-      popover,
-      anchor: target.anchor || null,
-      open: false,
-      requestId: null,
-      navigationHref: "",
-    };
-    anchors.push(entry);
 
     document.documentElement.appendChild(host);
     positionAnchor(entry);
@@ -399,14 +246,14 @@
     entry.host.style.top = Math.max(8, Math.round(rect.top + 8)) + "px";
 
     if (entry.open) {
-      const popRect = entry.popover.getBoundingClientRect();
-      let left = Math.max(8, Math.min(rect.left, window.innerWidth - popRect.width - 8));
+      const dropRect = entry.dropdown.getBoundingClientRect();
+      let left = Math.max(8, Math.min(rect.left, window.innerWidth - dropRect.width - 8));
       let top = rect.bottom + 8;
-      if (top + popRect.height > window.innerHeight - 8) {
-        top = Math.max(8, rect.top - popRect.height - 8);
+      if (top + dropRect.height > window.innerHeight - 8) {
+        top = Math.max(8, rect.top - dropRect.height - 8);
       }
-      entry.popover.style.left = left + "px";
-      entry.popover.style.top = top + "px";
+      entry.dropdown.style.left = left + "px";
+      entry.dropdown.style.top = top + "px";
     }
   }
 
@@ -424,43 +271,24 @@
     });
   }
 
-  // ---------------------------------------------------------------------
-  // Popover
-  // ---------------------------------------------------------------------
-
-  function closeAll(except) {
-    anchors.forEach((entry) => {
-      if (entry === except) return;
-      entry.open = false;
-      entry.requestId = null;
-      entry.popover.hidden = true;
-      entry.popover.textContent = "";
-    });
-    selectedChoice = null;
-    selectedUrl = null;
-  }
-
-  function togglePopover(host, popover, target) {
+  function toggleDropdown(host, dropdown, target) {
     const entry = anchors.find((item) => item.host === host);
     if (entry && entry.open) {
       entry.open = false;
-      popover.hidden = true;
-      popover.textContent = "";
+      dropdown.hidden = true;
+      dropdown.textContent = "";
       return;
     }
-    closeAll(entry);
+    closeAll();
     entry.open = true;
     entry.navigationHref = location.href;
-    popover.hidden = false;
-    popover.textContent = "";
-    renderPopover(popover, resolveLiveTarget(target), entry);
+    dropdown.hidden = false;
+    dropdown.textContent = "";
+    renderDropdown(dropdown, resolveLiveTarget(target), entry);
     scheduleSync();
   }
 
-  function renderPopover(popover, target, entry) {
-    selectedChoice = null;
-    selectedUrl = null;
-
+  function renderDropdown(dropdown, target, entry) {
     const info = document.createElement("div");
     info.className = "aurelia-info";
 
@@ -495,149 +323,203 @@
     info.appendChild(icon);
     info.appendChild(infoMain);
     info.appendChild(close);
-    popover.appendChild(info);
+    dropdown.appendChild(info);
 
     const body = document.createElement("div");
     body.className = "aurelia-body";
     const state = document.createElement("div");
     state.className = "aurelia-state";
     state.innerHTML = '<span class="aurelia-spinner"></span>';
-    state.appendChild(document.createTextNode(" Reading available qualities…"));
+    state.appendChild(document.createTextNode(" Reading qualities…"));
     body.appendChild(state);
-    popover.appendChild(body);
+    dropdown.appendChild(body);
 
-    const footer = document.createElement("div");
-    footer.className = "aurelia-footer";
-
-    const saveLine = document.createElement("div");
-    saveLine.className = "aurelia-save";
-    saveLine.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span id="aurelia-save-path">Downloads</span>';
-    footer.appendChild(saveLine);
-
-    popover.appendChild(footer);
-
+    // Direct file: no probe needed, open dialog immediately with auto format
     if (target.kind === "direct") {
-      // A direct file needs no probe: hand it straight to Aurelia.
       state.remove();
-      body.appendChild(buildRow({
+      const row = buildFormatRow({
         label: target.label || "File",
         meta: "Direct file",
         filesize: 0,
         selector: "",
         has_video: false,
-      }, target.url));
-      addStartButton(footer, target, entry);
+        ext: "",
+      }, target.url);
+      row.addEventListener("click", () => {
+        openDownloadDialog(target.url, target.title, {
+          label: target.label || "File",
+          meta: "Direct file",
+          filesize: 0,
+          selector: "",
+          has_video: false,
+          ext: "",
+        });
+      });
+      body.appendChild(row);
+      return;
+    }
+
+    // Probe qualities - use cache for instant re-open on the same video.
+    const cacheKey = target.url;
+    if (probeCache.has(cacheKey)) {
+      populateFormats(dropdown, body, state, target, probeCache.get(cacheKey));
+      return;
+    }
+
+    if (entry.probePromise) {
+      entry.probePromise.then((data) => {
+        if (!entry.open || entry.navigationHref !== location.href) return;
+        probeCache.set(cacheKey, data);
+        populateFormats(dropdown, body, state, target, data);
+      });
       return;
     }
 
     const requestId = Date.now();
-    const requestHref = location.href;
     entry.requestId = requestId;
-    send({ type: "AURELIA_PROBE", url: target.url, requestId }).then((response) => {
-      if (
-        !entry.open ||
-        entry.requestId !== requestId ||
-        entry.navigationHref !== requestHref ||
-        location.href !== requestHref ||
-        (response && response.requestId !== undefined && response.requestId !== requestId)
-      ) return;
-      if (!response || !response.ok) {
+    entry.probePromise = send({ type: "AURELIA_PROBE", url: target.url, requestId })
+      .then((response) => {
+        if (
+          !entry.open ||
+          entry.requestId !== requestId ||
+          entry.navigationHref !== location.href ||
+          location.href !== entry.navigationHref ||
+          (response && response.requestId !== undefined && response.requestId !== requestId)
+        ) return response;
+        if (!response || !response.ok) {
+          state.remove();
+          const error = document.createElement("div");
+          error.className = "aurelia-state";
+          error.setAttribute("data-tone", "error");
+          error.textContent = (response && response.error) || "Aurelia is not running.";
+          body.appendChild(error);
+          // Fallback: direct download row
+          const row = buildFormatRow({
+            label: "Try automatic download",
+            meta: "Aurelia will choose the best available format",
+            filesize: 0,
+            selector: "",
+            has_video: false,
+            ext: "",
+          }, target.url);
+          row.addEventListener("click", () => {
+            openDownloadDialog(target.url, target.title, {
+              label: "Try automatic download",
+              meta: "Aurelia will choose the best available format",
+              filesize: 0,
+              selector: "",
+              has_video: false,
+              ext: "",
+            });
+          });
+          body.appendChild(row);
+          return response;
+        }
+        const data = response.data || {};
+        probeCache.set(cacheKey, data);
+        populateFormats(dropdown, body, state, target, data);
+        return response;
+      })
+      .catch((err) => {
         state.remove();
         const error = document.createElement("div");
         error.className = "aurelia-state";
         error.setAttribute("data-tone", "error");
-        error.textContent = (response && response.error) || "Aurelia is not running.";
+        error.textContent = err.message || "Aurelia is not running.";
         body.appendChild(error);
-        body.appendChild(buildRow({
-          label: "Try automatic download",
-          meta: "Aurelia will choose the best available format",
-          filesize: 0,
-          selector: "",
-          has_video: false,
-        }, target.url));
-        addStartButton(footer, target, entry);
-        return;
-      }
-
-      const data = response.data || {};
-      const formats = data.formats || [];
-      const video = formats.filter((f) => f.has_video);
-      const audio = formats.filter((f) => !f.has_video);
-
-      name.textContent = data.title || target.title || document.title || "Media";
-
-      const sizeEl = document.getElementById("aurelia-info-size");
-      if (sizeEl) sizeEl.textContent = "Size: —";
-
-      const typeEl = document.getElementById("aurelia-info-type");
-      if (typeEl) typeEl.textContent = audio.length && !video.length ? "Audio only" : "Video";
-
-      state.remove();
-      if (!formats.length) {
-        const empty = document.createElement("div");
-        empty.className = "aurelia-empty";
-        empty.textContent = "No downloadable format was found.";
-        body.appendChild(empty);
-        addStartButton(footer, target, entry);
-        return;
-      }
-
-      video.concat(audio).forEach((choice) => {
-        body.appendChild(buildRow(choice, target.url));
       });
-      addStartButton(footer, target, entry);
+  }
+
+  function populateFormats(dropdown, body, state, target, data) {
+    state.remove();
+
+    const formats = data.formats || [];
+    const video = formats.filter((f) => f.has_video);
+    const audio = formats.filter((f) => !f.has_video);
+
+    name.textContent = data.title || target.title || document.title || "Media";
+
+    const sizeEl = document.getElementById("aurelia-info-size");
+    if (sizeEl) sizeEl.textContent = "Size: —";
+
+    const typeEl = document.getElementById("aurelia-info-type");
+    if (typeEl) typeEl.textContent = audio.length && !video.length ? "Audio only" : "Video";
+
+    if (!formats.length) {
+      const empty = document.createElement("div");
+      empty.className = "aurelia-empty";
+      empty.textContent = "No downloadable format was found.";
+      body.appendChild(empty);
+      return;
+    }
+
+    video.concat(audio).forEach((choice) => {
+      const row = buildFormatRow(choice, target.url);
+      row.addEventListener("click", () => {
+        openDownloadDialog(target.url, data.title || target.title, choice);
+      });
+      body.appendChild(row);
     });
   }
 
-  function buildRow(choice, url) {
+  function buildFormatRow(choice, url) {
     const row = document.createElement("button");
-    row.className = "aurelia-row";
+    row.className = "aurelia-format-row";
     row.type = "button";
-
-    const radio = document.createElement("div");
-    radio.className = "aurelia-radio";
-    const inner = document.createElement("div");
-    inner.className = "aurelia-radio-inner";
-    radio.appendChild(inner);
+    row.setAttribute("role", "menuitem");
+    row.setAttribute("tabindex", "0");
 
     const main = document.createElement("div");
-    main.className = "aurelia-row-main";
+    main.className = "aurelia-format-main";
     const label = document.createElement("div");
-    label.className = "aurelia-q";
-    label.textContent = choice.has_video ? (choice.label || "Best available") : "MP3 Audio";
+    label.className = "aurelia-format-label";
+    label.textContent = choice.label || (choice.has_video ? "Best available" : "MP3 Audio");
     main.appendChild(label);
     if (choice.meta) {
       const meta = document.createElement("div");
-      meta.className = "aurelia-meta";
+      meta.className = "aurelia-format-meta";
       meta.textContent = choice.meta;
       main.appendChild(meta);
     }
 
     const size = document.createElement("div");
-    size.className = "aurelia-size";
+    size.className = "aurelia-format-size";
     size.textContent = formatBytes(choice.filesize);
 
     const chip = document.createElement("div");
-    chip.className = "aurelia-chip";
-    chip.textContent = choice.has_video ? "Video" : "Audio";
+    chip.className = "aurelia-format-chip";
+    chip.textContent = choice.has_video ? "VIDEO" : "AUDIO";
 
-    row.appendChild(radio);
     row.appendChild(main);
     row.appendChild(size);
     row.appendChild(chip);
 
-    row.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if (row.getAttribute("aria-disabled") === "true") return;
-      selectRow(row, choice, url);
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        row.click();
+      }
     });
 
     return row;
   }
 
-  // ---------------------------------------------------------------------
-  // Wiring
-  // ---------------------------------------------------------------------
+  function openDownloadDialog(url, title, choice) {
+    closeAll();
+    send({
+      type: "AURELIA_OPEN_DOWNLOAD_DIALOG",
+      url,
+      title,
+      format_id: choice.selector || "",
+      ext: choice.ext || "",
+      resolution: choice.height ? `${choice.height}p` : "",
+      quality_label: choice.label || "",
+      estimated_size: choice.filesize || 0,
+      has_video: choice.has_video || false,
+    }).catch(() => {
+      // Desktop app may not be running
+    });
+  }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message) return false;
@@ -679,11 +561,45 @@
       anchor: document.documentElement,
     });
     entry.host.setAttribute("data-key", key);
-    // Anchor the page-level badge to the viewport, not the document element.
     entry.anchor = null;
     entry.host.style.left = "16px";
     entry.host.style.top = "16px";
     entry.host.style.position = "fixed";
+  }
+
+  function findMediaElements() {
+    const found = [];
+    const visit = (node) => {
+      if (!node || found.length >= D.MAX_CANDIDATES) return;
+      if (node.nodeType !== 1) return;
+      const tag = node.tagName;
+      if (tag === "VIDEO" || tag === "AUDIO") {
+        found.push(node);
+        if (found.length >= D.MAX_CANDIDATES) return;
+      }
+      if (node.shadowRoot) visit(node.shadowRoot);
+      const children = node.children || [];
+      for (let i = 0; i < children.length; i += 1) visit(children[i]);
+    };
+    visit(document.body || document.documentElement);
+    return found;
+  }
+
+  function findDirectMedia() {
+    if (!window.AureliaPageGrabber) return [];
+    const urls = window.AureliaPageGrabber.collect(document, location.href) || [];
+    return urls.filter((url) => D.isDirectMedia(url)).slice(0, D.MAX_CANDIDATES);
+  }
+
+  function elementMediaUrl(element) {
+    const sources = element.querySelectorAll ? element.querySelectorAll("source[src]") : [];
+    for (let i = 0; i < sources.length; i += 1) {
+      const src = sources[i].src || sources[i].getAttribute("src");
+      if (src && !D.isOpaqueStream(src) && D.isDirectMedia(src)) return src;
+    }
+    const own = element.src || element.currentSrc;
+    if (own && !D.isOpaqueStream(own) && D.isDirectMedia(own)) return own;
+    return "";
   }
 
   function attachToElement(element) {
@@ -709,6 +625,7 @@
 
   function resetNavigation() {
     closeAll();
+    probeCache.clear();
     anchors.forEach((entry) => entry.host.remove());
     anchors.length = 0;
     document.querySelectorAll("[data-aurelia-badge]").forEach((element) => {

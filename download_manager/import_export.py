@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import json
 import logging
@@ -146,10 +147,8 @@ def import_queue_csv(queue: DownloadQueue, path: str | Path) -> int:
                     continue
                 metadata = {}
                 if row.get("metadata"):
-                    try:
+                    with contextlib.suppress(json.JSONDecodeError):
                         metadata = json.loads(row["metadata"])
-                    except json.JSONDecodeError:
-                        pass
                 if row.get("category"):
                     metadata["category"] = row["category"]
                 if row.get("tags"):
@@ -157,10 +156,8 @@ def import_queue_csv(queue: DownloadQueue, path: str | Path) -> int:
 
                 scheduled_at = 0.0
                 if row.get("scheduled_at"):
-                    try:
+                    with contextlib.suppress(ValueError):
                         scheduled_at = datetime.fromisoformat(row["scheduled_at"]).timestamp()
-                    except ValueError:
-                        pass
 
                 status = DownloadStatus(
                     url=url,
@@ -338,11 +335,9 @@ def main() -> int:
     queue = DownloadQueue.load_from_file(args.queue_path) if args.queue_path else DownloadQueue()
 
     if args.command == "export":
-        result = export_queue(queue, args.path)
-        print(f"Exported to: {result}")
+        export_queue(queue, args.path)
     elif args.command == "import":
-        count = import_queue(queue, args.path)
-        print(f"Imported {count} items")
+        import_queue(queue, args.path)
 
     return 0
 

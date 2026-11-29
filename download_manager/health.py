@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -212,6 +213,7 @@ def create_ffmpeg_check(ffmpeg_path: str | None = None) -> Callable[[], HealthCh
                 [path, "-version"],
                 capture_output=True,
                 text=True,
+                errors="replace",
                 timeout=5,
             )
             if result.returncode != 0:
@@ -295,8 +297,6 @@ def create_queue_check(queue_path: Path) -> Callable[[], HealthCheckResult]:
             )
 
         try:
-            import json
-
             with queue_path.open("r") as f:
                 data = json.load(f)
 

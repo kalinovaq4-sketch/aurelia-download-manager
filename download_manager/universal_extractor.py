@@ -11,8 +11,10 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import cast
 from urllib import error as urlerror
 from urllib import request as urlrequest
+from urllib.error import URLError
 from urllib.parse import urljoin, urlsplit
 
 from .audio_converter import normalize_mp3_quality
@@ -221,6 +223,7 @@ class UniversalMediaExtractor:
                 stdout=subprocess.PIPE,
                 stderr=diagnostics,
                 text=True,
+                errors="replace",
                 bufsize=1,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
@@ -313,9 +316,6 @@ def download_fragments_parallel(
     """
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    from .download_worker import download_segment, preallocate_target_file
-    from .bandwidth import BandwidthLimiter
-
     if not fragment_urls:
         return False
 
@@ -372,10 +372,9 @@ def download_fragments_parallel(
                 raise InterruptedError("Download cancelled")
 
             # Write to target at correct position
-            with file_lock:
-                with target_path.open("r+b") as f:
-                    f.seek(start_pos)
-                    f.write(fragment_data)
+            with file_lock, target_path.open("r+b") as f:
+                f.seek(start_pos)
+                f.write(fragment_data)
 
             fragment_size = len(fragment_data)
             with lock:
@@ -426,7 +425,7 @@ def extract_direct_stream_urls(
     video_urls: list[str] = []
     audio_urls: list[str] = []
 
-    formats = media_info.get("formats") or []
+    formats = cast(list[dict[str, object]], media_info.get("formats") or [])
     if not formats:
         return video_urls, audio_urls
 
@@ -443,18 +442,12 @@ def extract_direct_stream_urls(
         if not url:
             continue
 
-        if vcodec != "none" and acodec != "none":
-            # Combined format
-            if not best_video:
-                best_video = url
-        elif vcodec != "none":
-            # Video only
-            if not best_video:
-                best_video = url
+        if vcodec != "none":
+            # Combined or video-only format
+            best_video = best_video or str(url)
         elif acodec != "none":
             # Audio only
-            if not best_audio:
-                best_audio = url
+            best_audio = best_audio or str(url)
 
     if best_video:
         video_urls.append(best_video)
@@ -462,6 +455,226 @@ def extract_direct_stream_urls(
         audio_urls.append(best_audio)
 
     return video_urls, audio_urls
+
+
+# ---------------------------------------------------------------------------
+# IDM-grade video format deduplication & combined-size calculation
+# ---------------------------------------------------------------------------
+
+#: Standard height tiers used by IDM, ordered highest to lowest.
+_HEIGHT_TIERS: tuple[tuple[int, str], ...] = (
+    (2160, "4K"),
+    (1440, "2K"),
+    (1080, "Full HD"),
+    (720, "HD"),
+    (480, "SD"),
+    (360, ""),
+    (240, ""),
+    (144, ""),
+)
+
+_MIN_KB = 50 * 1024  # Reject sizes below 50 KB (catches "3 B" / "0 B" glitches)
+
+
+def _tier_for_height(height: int | None) -> int | None:
+    """Map a raw height to the nearest standard tier (or None if ineligible)."""
+    if height is None or height < 144:
+        return None
+    best_tier = None
+    for tier_height, _label in _HEIGHT_TIERS:
+        if height >= tier_height and (best_tier is None or tier_height > best_tier):
+            best_tier = tier_height
+    return best_tier
+
+
+def _format_codec_label(vcodec: str) -> str:
+    """Return the IDM codec tag for a video codec."""
+    lowered = vcodec.lower()
+    if lowered.startswith("avc1") or lowered.startswith("h264"):
+        return "H.264"
+    if lowered.startswith("vp9") or lowered.startswith("vp8"):
+        return "VP9"
+    if lowered.startswith("av01"):
+        return "AV1"
+    if lowered.startswith("h265") or lowered.startswith("hevc"):
+        return "HEVC"
+    return "H.264"
+
+
+def _tier_label(height: int) -> str:
+    """Return the human-readable tier label for a height (e.g. ``1440p (2K)``)."""
+    for tier_height, label in _HEIGHT_TIERS:
+        if height == tier_height:
+            suffix = f" ({label})" if label else ""
+            return f"{height}p{suffix}"
+    return f"{height}p"
+
+
+def _codec_priority(vcodec: str, height: int | None) -> int:
+    """Lower = preferred. avc1/h264 wins <= 1080p; vp9/av01 win 1440p/2160p."""
+    lowered = vcodec.lower()
+    is_avc = lowered.startswith("avc1") or lowered.startswith("h264")
+    is_vp9 = lowered.startswith("vp9")
+    is_av1 = lowered.startswith("av01")
+    if height is not None and height >= 1440:
+        if is_vp9 or is_av1:
+            return 0
+        if is_avc:
+            return 1
+    if is_avc:
+        return 0
+    if is_vp9 or is_av1:
+        return 1
+    return 2
+
+
+def _estimate_size(fmt: dict[str, object], duration: float | None) -> int:
+    """Best-effort byte size for one format entry."""
+    exact = fmt.get("filesize")
+    approx = fmt.get("filesize_approx")
+    if isinstance(exact, (int, float)) and exact > 0:
+        return int(exact)
+    if isinstance(approx, (int, float)) and approx > 0:
+        return int(approx)
+    tbr = fmt.get("tbr")
+    if duration and isinstance(tbr, (int, float)) and tbr > 0:
+        return int((tbr * 1000 / 8) * duration)
+    return 0
+
+
+def deduplicate_video_formats(
+    formats: list[dict[str, object]],
+    duration: float | None = None,
+    best_audio_size: int = 0,
+) -> list[dict[str, object]]:
+    """Return one clean entry per height tier with combined video+audio size.
+
+    Uses IDM-grade deduplication: one option per standard tier (2160/1440/1080/720/480/360/240/144).
+    Prefers H.264/avc1 for ≤1080p; VP9/AV1 for 1440p/2160p. Rejects sizes < 50 KB.
+    Adaptive video-only streams (acodec=none) are paired with best audio for muxing.
+    """
+    # Filter out ineligible entries first
+    eligible: list[dict[str, object]] = []
+    for entry in formats:
+        if not isinstance(entry, dict):
+            continue
+        vcodec = str(entry.get("vcodec") or "none")
+        acodec = str(entry.get("acodec") or "none")
+        if vcodec == "none" and acodec == "none":
+            continue
+        # Exclude mhtml storyboards, DRM, and bogus dimensions
+        if "mhtml" in str(entry.get("format_id", "")).lower():
+            continue
+        if "drm" in str(entry.get("format_id", "")).lower():
+            continue
+        height = entry.get("height")
+        height_value = int(height) if isinstance(height, int) else None
+        tier = _tier_for_height(height_value)
+        if tier is None:
+            continue
+        entry["_tier"] = tier
+        entry["_height_value"] = height_value
+        eligible.append(entry)
+
+    # Sort by tier (highest first), then by codec priority, then prefer progressive (has audio)
+    eligible.sort(
+        key=lambda e: (
+            -cast(int, e["_tier"]),
+            _codec_priority(str(e.get("vcodec") or "none"), cast(int | None, e["_height_value"])),
+            # Prefer progressive streams (acodec != "none") over adaptive (acodec == "none")
+            0 if str(e.get("acodec") or "none") != "none" else 1,
+        )
+    )
+
+    # Deduplicate by tier: keep the first (best) entry per tier
+    seen_tiers: set[int] = set()
+    deduped: list[dict[str, object]] = []
+    for entry in eligible:
+        tier = cast(int, entry["_tier"])
+        if tier in seen_tiers:
+            continue
+        seen_tiers.add(tier)
+        deduped.append(entry)
+
+    # Build output for each deduplicated entry
+    output: list[dict[str, object]] = []
+    for entry in deduped:
+        vcodec = str(entry.get("vcodec") or "none")
+        acodec = str(entry.get("acodec") or "none")
+        has_video = vcodec != "none"
+        height_value = entry["_height_value"]
+        ext = str(entry.get("ext") or "").lower()
+        video_size = _estimate_size(entry, duration)
+        combined_size = video_size + (best_audio_size if (has_video and acodec == "none") else 0)
+
+        # Reject entries with combined size < 50 KB (catches 0B/3B glitches)
+        if combined_size > 0 and combined_size < _MIN_KB:
+            continue
+
+        needs_audio = has_video and acodec == "none"
+
+        label_parts = [_format_codec_label(vcodec), "•", _tier_label(cast(int, height_value or 0))]
+        if combined_size > 0:
+            from .progress import format_bytes
+
+            label_parts.append(f"— {format_bytes(combined_size)}")
+
+        output.append(
+            {
+                "format_id": str(entry.get("format_id") or ""),
+                "label": " ".join(label_parts),
+                "ext": ext,
+                "height": height_value,
+                "vcodec": vcodec,
+                "acodec": acodec,
+                "has_video": has_video,
+                "combined_size": combined_size,
+                "needs_audio": needs_audio,
+                "selector": (
+                    str(entry.get("format_id") or "") + "+bestaudio/best"
+                    if needs_audio
+                    else str(entry.get("format_id") or "")
+                ),
+                "compatible": vcodec in {"h264", "avc1", "none"},
+            }
+        )
+
+    # Append clean audio-only options at the bottom
+    if best_audio_size > 0:
+        from .progress import format_bytes
+
+        output.append(
+            {
+                "format_id": "bestaudio",
+                "label": f"MP3 • 320 kbps (High Quality) — {format_bytes(best_audio_size)}",
+                "ext": "mp3",
+                "height": None,
+                "vcodec": "none",
+                "acodec": "mp3",
+                "has_video": False,
+                "combined_size": best_audio_size,
+                "needs_audio": False,
+                "selector": "bestaudio/best",
+                "compatible": True,
+            }
+        )
+        output.append(
+            {
+                "format_id": "bestaudio",
+                "label": f"MP3 • 192 kbps (Standard) — {format_bytes(int(best_audio_size * 192 / 320))}",
+                "ext": "mp3",
+                "height": None,
+                "vcodec": "none",
+                "acodec": "mp3",
+                "has_video": False,
+                "combined_size": int(best_audio_size * 192 / 320),
+                "needs_audio": False,
+                "selector": "bestaudio/best",
+                "compatible": True,
+            }
+        )
+
+    return output
 
 
 # ---------------------------------------------------------------------------
@@ -772,7 +985,7 @@ def resolve_link(
                 "filename": filename,
                 "content_type": content_type.split(";", 1)[0].strip().lower(),
                 "category": category,
-                "size": int(probe.get("size") or 0),
+                "size": int(cast(int, probe.get("size")) or 0),
             }
         )
         return result
@@ -786,7 +999,10 @@ def resolve_link(
             media = {}
         if media.get("formats") or media.get("title"):
             title = str(media.get("title") or "Media")
-            has_video = any(bool(fmt.get("has_video")) for fmt in media.get("formats") or [])
+            formats = media.get("formats") or []
+            if not isinstance(formats, list):
+                formats = []
+            has_video = any(bool(fmt.get("has_video")) for fmt in formats)
             category = "Video" if has_video else "Music"
             extension = ".mp4" if has_video else ".mp3"
             result.update(
@@ -833,6 +1049,6 @@ def resolve_link(
             "category": "Documents",
         }
     )
-    if not result["filename"].lower().endswith(".html"):
+    if not str(result["filename"]).lower().endswith(".html"):
         result["filename"] = f"{result['filename']}.html"
     return result

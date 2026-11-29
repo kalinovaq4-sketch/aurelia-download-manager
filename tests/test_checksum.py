@@ -49,9 +49,8 @@ class ChecksumTests(unittest.TestCase):
                 self.assertEqual(calculate_checksum_streaming([data], algorithm), digest)
 
     def test_missing_file_raises_file_not_found(self):
-        with tempfile.TemporaryDirectory() as directory:
-            with self.assertRaises(FileNotFoundError):
-                calculate_checksum(Path(directory) / "missing.bin")
+        with tempfile.TemporaryDirectory() as directory, self.assertRaises(FileNotFoundError):
+            calculate_checksum(Path(directory) / "missing.bin")
 
 
 if __name__ == "__main__":

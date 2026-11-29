@@ -50,7 +50,7 @@ from PySide6.QtWidgets import (
 
 from download_manager.i18n import tr
 from download_manager.models import DownloadStatus
-from download_manager.progress import format_bytes, format_speed
+from download_manager.progress import format_bytes, format_speed_full
 from download_manager.ui.theme import icon_path, scale
 
 
@@ -239,7 +239,7 @@ class DownloadRow(QWidget):
             )
 
         if self.status.speed > 0 and (self.status.is_running or self.status.downloaded > 0):
-            self.speed_label.setText(format_speed(self.status.speed))
+            self.speed_label.setText(format_speed_full(self.status.speed))
         else:
             self.speed_label.setText("—")
 

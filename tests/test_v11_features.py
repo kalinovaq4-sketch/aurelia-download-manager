@@ -25,6 +25,23 @@ _app = QApplication.instance() or QApplication([])
 
 
 class ConverterWidgetTests(unittest.TestCase):
+    def test_open_output_folder_uses_latest_successful_output_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "clip.mkv"
+            source.write_bytes(b"video")
+            output = Path(directory) / "Aurelia Download Manager" / "Video" / "clip (converted).mp4"
+            output.parent.mkdir(parents=True)
+            output.write_bytes(b"converted")
+
+            widget = MediaConverterWidget(directory)
+            self.addCleanup(widget.close)
+            widget._on_success(str(output))
+
+            with patch("download_manager.ui.converter_widget.os.startfile", create=True) as startfile:
+                widget.open_output_folder()
+
+            startfile.assert_called_once_with(str(output.parent))
+
     def test_quick_presets_target_their_category_folders(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "clip.mkv"

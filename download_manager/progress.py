@@ -42,6 +42,21 @@ def format_speed(bytes_per_second: float) -> str:
     return f"{value:.0f} TB/s"
 
 
+def format_speed_full(bytes_per_second: float) -> str:
+    """Render speed as ``MB/s (Mbps)`` matching Fast.com / Speedtest.net units.
+
+    Uses a 1-second exponential moving average-friendly precision: two decimal
+    places for MB/s and one for Mbps.
+    """
+    if bytes_per_second <= 0:
+        return "0 B/s (0.0 Mbps)"
+    mbs = bytes_per_second / (1024 * 1024)
+    mbps = bytes_per_second * 8 / 1_000_000
+    if mbs < 1:
+        return f"{bytes_per_second:.0f} B/s ({mbps:.1f} Mbps)"
+    return f"{mbs:.2f} MB/s ({mbps:.1f} Mbps)"
+
+
 def format_bytes(size: float) -> str:
     if size <= 0:
         return "0 B"

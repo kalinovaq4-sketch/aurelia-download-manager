@@ -82,7 +82,7 @@ def dispatch_capture(
 
     try:
         if browser_download_id or start_time or state:
-            publish_kwargs = {
+            publish_kwargs: dict[str, object] = {
                 "browser_download_id": browser_download_id,
                 "start_time": start_time,
                 "state": state,
@@ -151,10 +151,104 @@ def run() -> None:
             request_headers=request_headers,
         )
 
+    def queue_dialog_request(
+        url: str,
+        media_format: str | None = None,
+        convert_profile: str = "",
+        convert_quality: str = "",
+        *,
+        browser_download_id: str = "",
+        start_time: str = "",
+        state: str = "",
+        request_headers: dict[str, str] | None = None,
+        title: str = "",
+        ext: str = "",
+        resolution: str = "",
+        quality_label: str = "",
+        estimated_size: int = 0,
+        has_video: bool = False,
+        request_id: int = 0,
+    ) -> str:
+        """Handle an immediate dialog request from the extension (IDM-style 2-step flow).
+
+        This bypasses the capture inbox and writes to a separate directory watched
+        by QFileSystemWatcher for near-zero latency dialog display.
+        """
+        logger.info("Dialog request: %s (format=%s, quality=%s)", url, media_format or "auto", quality_label)
+        try:
+            from .capture_inbox import DialogRequest, publish_dialog_request
+
+            dialog_request = DialogRequest(
+                url=url,
+                title=title,
+                media_format=media_format or "",
+                ext=ext,
+                resolution=resolution,
+                quality_label=quality_label,
+                estimated_size=estimated_size,
+                has_video=has_video,
+                request_id=request_id,
+            )
+            publish_dialog_request(dialog_request)
+        except OSError as exc:
+            logger.warning("Could not publish dialog request (%s); leaving it for later", exc)
+            return "rejected"
+        return "window" if window_is_alive() else "service"
+
     def probe(url: str) -> dict[str, object]:
         return manager.probe_formats(url)
 
-    server = BrowserCaptureServer(queue_capture, on_probe=probe)
+    def _capture_handler(
+        url: str,
+        media_format: str | None = None,
+        convert_profile: str = "",
+        convert_quality: str = "",
+        *,
+        browser_download_id: str = "",
+        start_time: str = "",
+        state: str = "",
+        request_headers: dict[str, str] | None = None,
+        # Dialog request parameters (IDM-style 2-step flow)
+        title: str = "",
+        ext: str = "",
+        resolution: str = "",
+        quality_label: str = "",
+        estimated_size: int = 0,
+        has_video: bool = False,
+        request_id: int = 0,
+    ) -> None:
+        # Detect dialog request by presence of title/ext/resolution parameters
+        if title or ext or resolution or quality_label or request_id:
+            queue_dialog_request(
+                url,
+                media_format,
+                convert_profile,
+                convert_quality,
+                browser_download_id=browser_download_id,
+                start_time=start_time,
+                state=state,
+                request_headers=request_headers,
+                title=title,
+                ext=ext,
+                resolution=resolution,
+                quality_label=quality_label,
+                estimated_size=estimated_size,
+                has_video=has_video,
+                request_id=request_id,
+            )
+        else:
+            queue_capture(
+                url,
+                media_format,
+                convert_profile,
+                convert_quality,
+                browser_download_id=browser_download_id,
+                start_time=start_time,
+                state=state,
+                request_headers=request_headers,
+            )
+
+    server = BrowserCaptureServer(_capture_handler, on_probe=probe)
     shutdown = threading.Event()
     _bind_when_possible(server, shutdown)
 

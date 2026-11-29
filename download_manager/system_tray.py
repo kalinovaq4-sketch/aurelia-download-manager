@@ -57,7 +57,7 @@ class SystemTrayManager:
         self._tray_icon = QSystemTrayIcon(self.app)
         icon_file = icon_path("download-manager")
         tray_icon = QIcon(str(icon_file)) if icon_file else QIcon()
-        if tray_icon.isNull():
+        if tray_icon.isNull() and self.app is not None:
             from PySide6.QtWidgets import QStyle
 
             tray_icon = self.app.style().standardIcon(QStyle.StandardPixmap.SP_ArrowDown)
@@ -213,7 +213,8 @@ class SystemTrayManager:
         if self.main_window is not None and hasattr(self.main_window, "quit_application"):
             self.main_window.quit_application()
             return
-        self.app.quit()
+        if self.app is not None:
+            self.app.quit()
 
 
 class HotkeyManager:

@@ -64,6 +64,8 @@ MAX_INBOX_ENTRIES = 200
 _CAPTURE_PREFIX = "capture-"
 _CAPTURE_SUFFIX = ".json"
 _HEARTBEAT_NAME = "window-alive.json"
+_DIALOG_PREFIX = "dialog-"
+_DIALOG_SUFFIX = ".json"
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,21 @@ class CaptureRequest:
     request_headers: dict[str, str] | None = None
 
 
+@dataclass(frozen=True)
+class DialogRequest:
+    """Immediate dialog request from the browser extension (IDM-style flow)."""
+
+    url: str
+    title: str
+    media_format: str
+    ext: str
+    resolution: str
+    quality_label: str
+    estimated_size: int
+    has_video: bool
+    request_id: int
+
+
 def inbox_dir() -> Path:
     """Where the two processes agree to meet.
 
@@ -89,6 +106,12 @@ def inbox_dir() -> Path:
     """
     base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Aurelia"
     return base / "capture-inbox"
+
+
+def dialog_dir() -> Path:
+    """Directory for immediate dialog requests (IDM-style 2-step flow)."""
+    base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Aurelia"
+    return base / "dialog-requests"
 
 
 def publish_capture(
@@ -134,6 +157,33 @@ def publish_capture(
     return target
 
 
+def publish_dialog_request(request: DialogRequest) -> Path:
+    """Write an immediate dialog request for the window to pick up instantly.
+
+    Uses a separate directory watched by QFileSystemWatcher for near-zero latency.
+    """
+    directory = dialog_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    name = f"{_DIALOG_PREFIX}{time.time_ns():024d}-{os.getpid()}-{_next_sequence()}{_DIALOG_SUFFIX}"
+    target = directory / name
+    payload = {
+        "url": request.url,
+        "title": request.title,
+        "media_format": request.media_format,
+        "ext": request.ext,
+        "resolution": request.resolution,
+        "quality_label": request.quality_label,
+        "estimated_size": request.estimated_size,
+        "has_video": request.has_video,
+        "request_id": request.request_id,
+        "created": time.time(),
+    }
+    staging = directory / f".{name}.partial"
+    staging.write_text(json.dumps(payload), encoding="utf-8")
+    os.replace(staging, target)
+    return target
+
+
 def drain_captures(limit: int = 25) -> list[CaptureRequest]:
     """Collect and delete up to *limit* published captures, oldest first.
 
@@ -146,7 +196,7 @@ def drain_captures(limit: int = 25) -> list[CaptureRequest]:
         return []
 
     collected: list[CaptureRequest] = []
-    for path in _pending_files(directory)[:limit]:
+    for path in _pending_files(directory, _CAPTURE_PREFIX, _CAPTURE_SUFFIX)[:limit]:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
             url = str(payload.get("url") or "")
@@ -178,6 +228,42 @@ def drain_captures(limit: int = 25) -> list[CaptureRequest]:
     return collected
 
 
+def drain_dialog_requests() -> list[DialogRequest]:
+    """Collect and delete all pending dialog requests, newest first (most recent click wins)."""
+    directory = dialog_dir()
+    if not directory.is_dir():
+        return []
+
+    collected: list[DialogRequest] = []
+    # Process newest first - user's latest click should win
+    files = _pending_files(directory, _DIALOG_PREFIX, _DIALOG_SUFFIX)
+    files.reverse()  # newest first
+    for path in files:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            url = str(payload.get("url") or "")
+            if not url:
+                raise ValueError("dialog request has no url")
+            request = DialogRequest(
+                url=url,
+                title=str(payload.get("title") or ""),
+                media_format=str(payload.get("media_format") or ""),
+                ext=str(payload.get("ext") or ""),
+                resolution=str(payload.get("resolution") or ""),
+                quality_label=str(payload.get("quality_label") or ""),
+                estimated_size=int(payload.get("estimated_size") or 0),
+                has_video=bool(payload.get("has_video", False)),
+                request_id=int(payload.get("request_id") or 0),
+            )
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            logger.warning("Discarding unreadable dialog request %s: %s", path.name, exc)
+            _discard(path)
+            continue
+        _discard(path)
+        collected.append(request)
+    return collected
+
+
 def touch_heartbeat() -> None:
     """Record that the window is alive and draining the inbox."""
     directory = inbox_dir()
@@ -203,18 +289,18 @@ def window_is_alive(max_age: float = HEARTBEAT_MAX_AGE_SECONDS) -> bool:
     return (time.time() - beat) <= max_age
 
 
-def _pending_files(directory: Path) -> list[Path]:
-    """Published captures, oldest first, ignoring staging files."""
+def _pending_files(directory: Path, prefix: str, suffix: str) -> list[Path]:
+    """Published files, oldest first, ignoring staging files."""
     try:
         names = sorted(
             entry.name
             for entry in os.scandir(directory)
             if entry.is_file()
-            and entry.name.startswith(_CAPTURE_PREFIX)
-            and entry.name.endswith(_CAPTURE_SUFFIX)
+            and entry.name.startswith(prefix)
+            and entry.name.endswith(suffix)
         )
     except OSError as exc:
-        logger.warning("Could not read the capture inbox: %s", exc)
+        logger.warning("Could not read directory %s: %s", directory, exc)
         return []
     return [directory / name for name in names]
 
@@ -223,7 +309,7 @@ def _discard(path: Path) -> None:
     try:
         path.unlink()
     except OSError as exc:
-        logger.warning("Could not clear capture %s: %s", path.name, exc)
+        logger.warning("Could not clear file %s: %s", path.name, exc)
 
 
 def _trim_inbox(directory: Path) -> None:
@@ -233,7 +319,7 @@ def _trim_inbox(directory: Path) -> None:
     service is downloading the capture itself and the leftover file has already
     served its purpose.
     """
-    pending = _pending_files(directory)
+    pending = _pending_files(directory, _CAPTURE_PREFIX, _CAPTURE_SUFFIX)
     surplus = len(pending) - MAX_INBOX_ENTRIES
     for path in pending[:surplus] if surplus > 0 else []:
         _discard(path)

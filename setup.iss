@@ -32,8 +32,8 @@ DisableReadyPage=no
 DisableFinishedPage=no
 ; These checked-in bitmaps are the fallback project banners. Builds generate
 ; fresh copies from the project logo and rewrite these paths for compilation.
-WizardImageFile=assets\installer_sidebar.bmp
-WizardSmallImageFile=assets\installer_header.bmp
+WizardImageFile=installer\wizard.bmp
+WizardSmallImageFile=installer\wizard_small.bmp
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 MinVersion=10.0
@@ -53,7 +53,7 @@ Name: "startup"; Description: "Start Aurelia Download Manager silently in the Sy
 Name: "browserhost"; Description: "Register Browser Auto-Capture Native Messaging Host"; GroupDescription: "Browser integration:"; Flags: unchecked; Check: NativeHostAvailable
 
 [Messages]
-WelcomeLabel2=Welcome to Aurelia Download Manager Setup%n%nThis will install Aurelia Download Manager on your computer.%n%nAurelia Download Manager by AditSoft Technologies Ltd delivers:%n  - 16-thread accelerated downloads with resume%n  - Universal web and media capture (YouTube, TikTok, Instagram, X and 1,700+ sites)%n  - Hardware MP3/MP4 converter powered by FFmpeg%n  - Automatic category organization for Video, Music, Documents, Programs and more%n%nClick Next to continue.
+WelcomeLabel2=Welcome to Aurelia Download Manager Setup%n%nThis will install Aurelia Download Manager on your computer.%n%nAurelia Download Manager by AditSoft Technologies Ltd delivers:%n  - 16-thread accelerated downloads with resume%n  - Universal web and media capture (YouTube, TikTok, Instagram, X and 1,700+ sites)%n  - Hardware MP3/MP4 converter powered by FFmpeg%n  - Automatic category organization for Video, Music, Documents, Programs and more%n  - SQLite download history for resumed transfers%n%nClick Next to continue.
 FinishedHeadingLabel=Setup Complete
 FinishedLabel=Setup has finished installing Aurelia Download Manager on your computer.%n%nAurelia Download Manager by AditSoft Technologies Ltd.
 ConfirmUninstall=Are you sure you want to completely remove Aurelia Download Manager?
@@ -73,7 +73,7 @@ Root: HKCU; Subkey: "Software\Google\Chrome\NativeMessagingHosts\com.aditsoft.au
 Root: HKCU; Subkey: "Software\Microsoft\Edge\NativeMessagingHosts\com.aditsoft.aurelia"; ValueType: string; ValueData: "{app}\browser_extension\native-messaging-host.json"; Tasks: browserhost; Flags: uninsdeletekey
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch Aurelia Download Manager now"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch Aurelia Download Manager"; Flags: postinstall nowait skipifsilent
 Filename: "https://aditsoftcare.com"; Description: "Visit AditSoft Technologies Ltd (aditsoftcare.com)"; Flags: postinstall nowait skipifsilent shellexec
 
 [UninstallDelete]
@@ -228,7 +228,7 @@ begin
     DownloadsCheck.Top := 70;
     DownloadsCheck.Width := Form.ClientWidth - 48;
     DownloadsCheck.Height := 24;
-    DownloadsCheck.Caption := 'Also delete downloaded files and category folders';
+    DownloadsCheck.Caption := 'Do you want to delete the Aurelia Download Manager category folders';
     DownloadsCheck.Checked := False;
     DownloadsCheck.Font.Color := clWhite;
     DownloadsCheck.Font.Size := 10;
@@ -342,7 +342,8 @@ begin
         'Software\AditSoft Technologies Ltd.\Aurelia Download Manager');
   end;
 
-  if UninstallRemoveDownloads then
+  // {userprofile}\Downloads\Aurelia Download Manager is preserved unless the user opts in.
+  if UninstallRemoveDownloads and (MsgBox('Do you want to delete the Aurelia Download Manager category folders?', mbConfirmation, MB_DEFBUTTON2) = idOK) then
   begin
     RemoveDataDirectory(GetUserDownloadsDir + '\Aurelia Download Manager');
   end;

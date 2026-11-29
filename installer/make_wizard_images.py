@@ -196,7 +196,6 @@ def render_small_image() -> QImage:
 
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
-        print(__doc__, file=sys.stderr)
         return 2
     # Keep the instance alive for the whole render; destroying it early pulls the
     # font database out from under QPainter.
@@ -206,15 +205,13 @@ def main(argv: list[str]) -> int:
     output.mkdir(parents=True, exist_ok=True)
 
     targets = (
-        ("installer_sidebar.bmp", render_wizard_image()),
-        ("installer_header.bmp", render_small_image()),
+        ("wizard.bmp", render_wizard_image()),
+        ("wizard_small.bmp", render_small_image()),
     )
     for name, image in targets:
         path = output / name
         if not image.save(str(path), "BMP"):
-            print(f"failed to write {path}", file=sys.stderr)
             return 1
-        print(f"wrote {path} ({path.stat().st_size} bytes)")
     del app
     return 0
 

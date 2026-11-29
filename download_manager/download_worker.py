@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import random
@@ -35,6 +36,9 @@ from typing import Any
 from urllib import request
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPCookieProcessor, OpenerDirector, build_opener
+
+import urllib3
+from urllib3.util import Timeout
 
 from .bandwidth import BandwidthLimiter
 from .range_support import supports_range
@@ -61,6 +65,27 @@ BACKOFF_CAP_SECONDS = 30.0
 _SESSION_POOL: dict[str, OpenerDirector] = {}
 _SESSION_POOL_LOCK = threading.Lock()
 _MAX_SESSION_POOL_SIZE = 64
+
+#: Shared urllib3 connection pool for high-throughput downloads
+#: 32 pools x 32 maxsize = up to 1024 concurrent keep-alive connections
+_HTTP: urllib3.PoolManager | None = None
+_HTTP_LOCK = threading.Lock()
+
+
+def _get_http_pool() -> urllib3.PoolManager:
+    """Return a shared urllib3 PoolManager tuned for high-throughput downloads."""
+    global _HTTP
+    if _HTTP is None:
+        with _HTTP_LOCK:
+            if _HTTP is None:
+                _HTTP = urllib3.PoolManager(
+                    num_pools=32,
+                    maxsize=32,
+                    block=False,
+                    timeout=Timeout(connect=10.0, read=30.0),
+                )
+    return _HTTP
+
 
 #: DNS cache for instant connection warmup
 _DNS_CACHE: dict[str, tuple[str, float]] = {}
@@ -146,6 +171,40 @@ def _get_or_create_session(
             del _SESSION_POOL[oldest_key]
         _SESSION_POOL[key] = opener
         return opener
+
+
+class _Urllib3ResponseWrapper:
+    """Wrap an urllib3 HTTPResponse to look like a urllib.response.addinfourl.
+
+    Exposes ``sock`` for socket tuning, ``headers`` for range-support checks,
+    and ``read()``/``stream()`` for the segment write path.
+    """
+
+    def __init__(self, response: urllib3.BaseHTTPResponse) -> None:
+        self._response = response
+        self.status = response.status
+        self.headers = response.headers
+
+    @property
+    def sock(self):
+        conn = getattr(self._response, "connection", None)
+        return getattr(conn, "sock", None) if conn is not None else None
+
+    def read(self, size: int = -1) -> bytes:
+        return self._response.read(size)
+
+    def stream(self, size: int = 1024 * 1024, decode_content: bool = False):
+        return self._response.stream(size, decode_content=decode_content)
+
+    def release_conn(self) -> None:
+        with contextlib.suppress(Exception):
+            self._response.release_conn()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.release_conn()
 
 
 def compute_backoff_delay(
@@ -343,6 +402,27 @@ class DownloadWorker(threading.Thread):
         if self.request_headers.get("origin"):
             headers["Origin"] = self.request_headers["origin"]
 
+        # Prefer the shared urllib3 connection pool for keep-alive and
+        # connection reuse. Fall back to the opener-based path when urlopen
+        # has been patched (e.g. in tests).
+        use_pool = request.urlopen is _ORIGINAL_URLOPEN and self.session is None
+
+        if use_pool:
+            pool = _get_http_pool()
+            resp = pool.request(
+                "GET",
+                self.url,
+                headers=headers,
+                preload_content=False,
+                timeout=Timeout(connect=10.0, read=float(self.timeout)),
+                retries=0,
+            )
+            response = _Urllib3ResponseWrapper(resp)
+            self._tune_socket(response)
+            self._write_stream(response, range_start, range_end)
+            resp.release_conn()
+            return
+
         req = request.Request(self.url, headers=headers)
         # Use persistent session if available
         if self.session is not None:
@@ -402,20 +482,14 @@ class DownloadWorker(threading.Thread):
         sock = getattr(response, "sock", None)
         if sock is None:
             return
-        try:
+        with contextlib.suppress(OSError):
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        except OSError:
-            pass
-        try:
-            # 4 MB receive buffer for high-latency international servers
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
-        except OSError:
-            pass
-        try:
-            # 4 MB send buffer
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 * 1024 * 1024)
-        except OSError:
-            pass
+        with contextlib.suppress(OSError):
+            # 16 MB receive buffer for high-latency international servers
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16 * 1024 * 1024)
+        with contextlib.suppress(OSError):
+            # 16 MB send buffer
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024 * 1024)
 
     def _record_speed_sample(self, bytes_count: int) -> None:
         """Record a speed sample for rolling average calculation."""
@@ -449,22 +523,33 @@ class DownloadWorker(threading.Thread):
         # The file should already be pre-allocated to the full size
         mode = "r+b" if Path(self.output_path).exists() else "wb"
 
+        # Only real urllib3 responses (wrapped in _Urllib3ResponseWrapper) have a
+        # usable stream() method. urllib addinfourl responses and test mocks do not,
+        # so fall back to read() for them.
+        use_stream = isinstance(response, _Urllib3ResponseWrapper)
+
         def _perform_write() -> None:
             with open(self.output_path, mode) as handle:
-                # Seek to the correct position for this segment
                 handle.seek(range_start)
                 while True:
                     if self.cancel_event is not None and self.cancel_event.is_set():
                         raise InterruptedError("Download cancelled")
-                    read_size = (
-                        self.bandwidth_limiter.chunk_size(self.chunk_size)
-                        if self.bandwidth_limiter is not None
-                        else self.chunk_size
-                    )
-                    chunk = response.read(read_size)
+                    if use_stream:
+                        iterator = response.stream(1048576, decode_content=False)
+                        try:
+                            chunk = next(iterator)
+                        except StopIteration:
+                            chunk = b""
+                    else:
+                        read_size = (
+                            self.bandwidth_limiter.chunk_size(self.chunk_size)
+                            if self.bandwidth_limiter is not None
+                            else self.chunk_size
+                        )
+                        chunk = response.read(read_size)
                     if not chunk:
                         break
-                    if self.bandwidth_limiter is not None:
+                    if self.bandwidth_limiter is not None and not use_stream:
                         self.bandwidth_limiter.wait_for_chunk(len(chunk), self.cancel_event)
                     handle.write(chunk)
                     self.bytes_downloaded += len(chunk)
@@ -507,7 +592,9 @@ def _preallocate_sparse_file(path: Path, total_size: int) -> None:
     with path.open("wb") as f:
         # Try fallocate for instant sparse allocation (Linux)
         try:
-            os.fallocate(f.fileno(), 0, 0, total_size)
+            fallocate = getattr(os, "fallocate", None)
+            if fallocate is not None:
+                fallocate(f.fileno(), 0, 0, total_size)
         except (OSError, AttributeError):
             # Fallback to truncate (works on all platforms including Windows NTFS)
             f.truncate(total_size)

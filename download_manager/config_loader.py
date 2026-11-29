@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 from typing import Any
@@ -20,10 +21,13 @@ class ConfigLoader:
     def from_env() -> DownloadConfig:
         return DownloadConfig(
             network=NetworkConfig(
-                timeout=int(os.getenv("DOWNLOAD_MANAGER_TIMEOUT", "60")),
-                chunk_size=int(os.getenv("DOWNLOAD_MANAGER_CHUNK_SIZE", str(256 * 1024))),
-                max_workers=int(os.getenv("DOWNLOAD_MANAGER_MAX_WORKERS", "32")),
-                default_workers=int(os.getenv("DOWNLOAD_MANAGER_WORKERS", "16")),
+                timeout=int(os.getenv("DOWNLOAD_MANAGER_TIMEOUT", "300")),
+                chunk_size=int(os.getenv("DOWNLOAD_MANAGER_CHUNK_SIZE", str(16 * 1024 * 1024))),
+                max_workers=int(os.getenv("DOWNLOAD_MANAGER_MAX_WORKERS", "512")),
+                default_workers=int(os.getenv("DOWNLOAD_MANAGER_WORKERS", "256")),
+                max_concurrent_downloads=int(
+                    os.getenv("DOWNLOAD_MANAGER_MAX_CONCURRENT_DOWNLOADS", "1024")
+                ),
                 user_agent=os.getenv("DOWNLOAD_MANAGER_USER_AGENT", "AureliaDownloadManager/1.0"),
                 verify_ssl=os.getenv("DOWNLOAD_MANAGER_VERIFY_SSL", "1") == "1",
                 follow_redirects=os.getenv("DOWNLOAD_MANAGER_FOLLOW_REDIRECTS", "1") == "1",
@@ -39,11 +43,13 @@ class ConfigLoader:
             ),
             yt_dlp=YtDlpConfig(
                 concurrent_fragments=int(
-                    os.getenv("DOWNLOAD_MANAGER_YTDLP_CONCURRENT_FRAGMENTS", "16")
+                    os.getenv("DOWNLOAD_MANAGER_YTDLP_CONCURRENT_FRAGMENTS", "128")
                 ),
-                buffer_size=int(os.getenv("DOWNLOAD_MANAGER_YTDLP_BUFFER_SIZE", str(256 * 1024))),
+                buffer_size=int(
+                    os.getenv("DOWNLOAD_MANAGER_YTDLP_BUFFER_SIZE", str(16 * 1024 * 1024))
+                ),
                 http_chunk_size=int(
-                    os.getenv("DOWNLOAD_MANAGER_YTDLP_HTTP_CHUNK_SIZE", str(10 * 1024 * 1024))
+                    os.getenv("DOWNLOAD_MANAGER_YTDLP_HTTP_CHUNK_SIZE", str(200 * 1024 * 1024))
                 ),
                 retries=int(os.getenv("DOWNLOAD_MANAGER_YTDLP_RETRIES", "10")),
             ),
@@ -110,10 +116,8 @@ class ConfigLoader:
             part = part.strip()
             if ":" in part:
                 domain, limit = part.split(":", 1)
-                try:
+                with contextlib.suppress(ValueError):
                     result[domain.strip().lower()] = max(0, int(limit.strip()))
-                except ValueError:
-                    pass
         return result
 
     @staticmethod
@@ -151,10 +155,11 @@ class ConfigLoader:
     def _from_dict(data: dict[str, Any]) -> DownloadConfig:
         def parse_network(d: dict) -> NetworkConfig:
             return NetworkConfig(
-                timeout=d.get("timeout", 60),
-                chunk_size=d.get("chunk_size", 256 * 1024),
-                max_workers=d.get("max_workers", 32),
-                default_workers=d.get("default_workers", 16),
+                timeout=d.get("timeout", 300),
+                chunk_size=d.get("chunk_size", 16 * 1024 * 1024),
+                max_workers=d.get("max_workers", 512),
+                default_workers=d.get("default_workers", 256),
+                max_concurrent_downloads=d.get("max_concurrent_downloads", 64),
                 user_agent=d.get("user_agent", "AureliaDownloadManager/1.0"),
                 verify_ssl=d.get("verify_ssl", True),
                 follow_redirects=d.get("follow_redirects", True),
@@ -167,9 +172,9 @@ class ConfigLoader:
 
         def parse_yt_dlp(d: dict) -> YtDlpConfig:
             return YtDlpConfig(
-                concurrent_fragments=d.get("concurrent_fragments", 16),
-                buffer_size=d.get("buffer_size", 256 * 1024),
-                http_chunk_size=d.get("http_chunk_size", 10 * 1024 * 1024),
+                concurrent_fragments=d.get("concurrent_fragments", 128),
+                buffer_size=d.get("buffer_size", 16 * 1024 * 1024),
+                http_chunk_size=d.get("http_chunk_size", 200 * 1024 * 1024),
                 retries=d.get("retries", 10),
             )
 

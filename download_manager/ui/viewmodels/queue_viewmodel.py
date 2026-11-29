@@ -132,7 +132,6 @@ class QueueViewModel(BaseViewModel):
             self._search_text = text
             self.items_changed.emit()
 
-    @Property(list, notify=items_changed)
     def visible_items(self) -> list[DownloadItemViewModel]:
         items = self._queue.ordered_items()
 
@@ -187,7 +186,7 @@ class QueueViewModel(BaseViewModel):
 
     @Slot(int)
     def select_item(self, index: int) -> None:
-        items = self.visible_items
+        items = self.visible_items()
         if 0 <= index < len(items):
             self._selected_index = index
             self._selected_item = items[index]
@@ -195,7 +194,7 @@ class QueueViewModel(BaseViewModel):
 
     def _to_viewmodel(self, item: DownloadStatus) -> DownloadItemViewModel:
         return DownloadItemViewModel(
-            id=id(item),  # Using object id as stable identifier
+            id=str(id(item)),  # Using object id as stable identifier
             url=item.url,
             destination=item.destination or "",
             filename=Path(item.destination).name
@@ -243,7 +242,12 @@ class QueueViewModel(BaseViewModel):
     @Slot()
     def remove_selected(self) -> None:
         if self._selected_item:
-            self._queue.remove_status(self._selected_item)
+            status = next(
+                (s for s in self._queue.items if s.url == self._selected_item.url),
+                None,
+            )
+            if status is not None:
+                self._queue.remove_status(status)
             self._selected_item = None
             self.selection_changed.emit(None)
 

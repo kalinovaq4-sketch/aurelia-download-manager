@@ -138,9 +138,9 @@ class MediaDownloadTests(unittest.TestCase):
 
         options = youtube_dl.call_args.args[0]
         self.assertEqual(options["merge_output_format"], "mp4")
-        self.assertEqual(options["concurrent_fragment_downloads"], 24)
-        self.assertEqual(options["buffersize"], 1024 * 1024)
-        self.assertEqual(options["http_chunk_size"], 16 * 1024 * 1024)
+        self.assertEqual(options["concurrent_fragment_downloads"], 128)
+        self.assertEqual(options["buffersize"], 16 * 1024 * 1024)
+        self.assertEqual(options["http_chunk_size"], 200 * 1024 * 1024)
         normalize.assert_called_once()
 
     def test_format_metadata_does_not_invent_mp4_for_an_unknown_container(self):
@@ -446,14 +446,13 @@ class ProgressHookTests(unittest.TestCase):
     def test_cancel_event_still_interrupts(self):
         cancel_event = unittest.mock.MagicMock()
         cancel_event.is_set.return_value = True
-        with tempfile.TemporaryDirectory() as directory:
-            with self.assertRaises(InterruptedError):
-                self._run_hook(
-                    directory,
-                    {"status": "downloading", "downloaded_bytes": 1, "total_bytes": 2},
-                    lambda done, total: None,
-                    cancel_event,
-                )
+        with tempfile.TemporaryDirectory() as directory, self.assertRaises(InterruptedError):
+            self._run_hook(
+                directory,
+                {"status": "downloading", "downloaded_bytes": 1, "total_bytes": 2},
+                lambda done, total: None,
+                cancel_event,
+            )
 
 
 class CoerceIntTests(unittest.TestCase):

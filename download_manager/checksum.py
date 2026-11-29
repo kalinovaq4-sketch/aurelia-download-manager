@@ -90,7 +90,7 @@ class ChecksumVerifier:
     """Verifies downloads against expected checksums."""
 
     def __init__(self, algorithm: ChecksumAlgorithm = "sha256"):
-        self.algorithm = algorithm
+        self.algorithm: ChecksumAlgorithm = algorithm
 
     def verify_file(self, file_path: str | Path, expected: str) -> bool:
         return verify_checksum(file_path, expected, self.algorithm)

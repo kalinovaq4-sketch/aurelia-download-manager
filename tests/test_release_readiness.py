@@ -604,10 +604,10 @@ class InstallerBuildTests(unittest.TestCase):
         catch a syntax or API mistake before a release build.
         """
         iscc_candidates = (
-            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+            Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"))
             / "Inno Setup 6"
             / "ISCC.exe",
-            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Inno Setup 6" / "ISCC.exe",
+            Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Inno Setup 6" / "ISCC.exe",
             Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
         )
         iscc = next((path for path in iscc_candidates if path.is_file()), None)
@@ -798,7 +798,7 @@ class RepositoryHygieneTests(unittest.TestCase):
             for path in ROOT.rglob(pattern):
                 relative = path.relative_to(ROOT)
                 if any(
-                    part in {".venv", "node_modules", "uv_cache", ".tox", "site-packages"}
+                    part in {".venv", "node_modules", "uv_cache", ".tox", "site-packages", "dist"}
                     for part in relative.parts
                 ):
                     continue

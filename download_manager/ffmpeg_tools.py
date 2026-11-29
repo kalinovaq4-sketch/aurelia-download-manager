@@ -61,6 +61,7 @@ def available_video_encoders(ffmpeg_path: str) -> frozenset[str]:
             [ffmpeg_path, "-hide_banner", "-encoders"],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=15,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -205,6 +206,7 @@ def probe_streams(source: Path, ffprobe_path: str | None) -> dict[str, dict[str,
             ],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=30,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -243,6 +245,7 @@ def probe_format(source: Path, ffprobe_path: str | None) -> dict[str, Any]:
             ],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=30,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )

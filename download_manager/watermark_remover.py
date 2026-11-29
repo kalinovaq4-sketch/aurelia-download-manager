@@ -78,6 +78,7 @@ def _video_dimensions(video_path: str | os.PathLike[str], ffprobe_path: str) -> 
         ],
         capture_output=True,
         text=True,
+        errors="replace",
         timeout=30,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -232,6 +233,7 @@ class WatermarkRemover:
             cmd,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=600,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )

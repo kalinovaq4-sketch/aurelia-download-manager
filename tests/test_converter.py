@@ -376,9 +376,11 @@ class ConverterRunTests(unittest.TestCase):
     def test_missing_ffmpeg_is_reported_clearly(self):
         # Without this the resolver finds the machine's real FFmpeg and the
         # test would shell out instead of exercising the guard.
-        with patch("download_manager.converter.find_ffmpeg", return_value=None):
-            with self.assertRaises(ConversionError) as ctx:
-                MediaConverter(ffmpeg_path=None).run(self.source, "mp3")
+        with (
+            patch("download_manager.converter.find_ffmpeg", return_value=None),
+            self.assertRaises(ConversionError) as ctx,
+        ):
+            MediaConverter(ffmpeg_path=None).run(self.source, "mp3")
         self.assertIn("FFmpeg is not available", str(ctx.exception))
 
     def test_missing_source_is_rejected(self):
@@ -495,9 +497,9 @@ class ConverterRunTests(unittest.TestCase):
         with (
             patch("download_manager.converter.probe_duration", return_value=None),
             patch("download_manager.converter.subprocess.Popen", return_value=process),
+            self.assertRaises(ConversionError) as ctx,
         ):
-            with self.assertRaises(ConversionError) as ctx:
-                self._converter().run(self.source, "mp4", target=target)
+            self._converter().run(self.source, "mp4", target=target)
 
         self.assertIn("status 1", str(ctx.exception))
         self.assertFalse(target.exists())
@@ -523,9 +525,9 @@ class ConverterRunTests(unittest.TestCase):
         with (
             patch("download_manager.converter.probe_duration", return_value=2.0),
             patch("download_manager.converter.subprocess.Popen", return_value=process),
+            self.assertRaises(InterruptedError),
         ):
-            with self.assertRaises(InterruptedError):
-                self._converter().run(self.source, "mp4", target=target, cancel_event=event)
+            self._converter().run(self.source, "mp4", target=target, cancel_event=event)
 
         process.kill.assert_called()
         self.assertFalse(target.exists())

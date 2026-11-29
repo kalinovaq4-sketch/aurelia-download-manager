@@ -167,7 +167,9 @@ def get_profile(key: str) -> ConversionProfile:
         return PROFILES[key]
     except KeyError:
         valid = ", ".join(sorted(PROFILES))
-        raise ConversionError(f"Unknown conversion profile '{key}'. Expected one of: {valid}")
+        raise ConversionError(
+            f"Unknown conversion profile '{key}'. Expected one of: {valid}"
+        ) from None
 
 
 def default_target(
@@ -326,6 +328,7 @@ def _probe_duration_with_ffprobe(source: Path, ffprobe_path: str) -> float | Non
         ],
         capture_output=True,
         text=True,
+        errors="replace",
         timeout=30,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -351,6 +354,7 @@ def _probe_duration_with_ffmpeg(source: Path, ffmpeg_path: str) -> float | None:
         [ffmpeg_path, "-hide_banner", "-i", str(source)],
         capture_output=True,
         text=True,
+        errors="replace",
         timeout=30,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -566,6 +570,7 @@ class MediaConverter:
                 stdout=subprocess.PIPE,
                 stderr=diagnostics,
                 text=True,
+                errors="replace",
                 bufsize=1,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )

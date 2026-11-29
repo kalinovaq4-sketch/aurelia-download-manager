@@ -240,19 +240,38 @@ class FormatPickerDialog(QDialog):
         self.list_widget.setCurrentRow(best_index)
 
     def _describe(self, choice: dict[str, object]) -> str:
-        """Render one rendition as ``1080p H.264 — 45 MB (MP4)``."""
+        """Render one rendition as ``MP4 • 1440p (2K) — 248.4 MB`` (IDM style).
+
+        Size is omitted entirely when unknown — never ``3 B`` or ``0 B``.
+        """
         label = str(choice.get("label") or "")
-        parts: list[str] = [label]
+        # Always rebuild IDM-style from fields so old-style labels are
+        # normalised too.
+        ext = str(choice.get("ext") or "").upper()
+        height = choice.get("height")
+        if isinstance(height, (int, float)) and height:
+            tier_label = ""
+            for tier_h, tier_name in (
+                (2160, "4K"),
+                (1440, "2K"),
+                (1080, "Full HD"),
+                (720, "HD"),
+                (480, "SD"),
+                (360, ""),
+                (240, ""),
+            ):
+                if height >= tier_h:
+                    tier_label = f" ({tier_name})" if tier_name else ""
+                    break
+            label = f"{ext} • {height}p{tier_label}"
+        else:
+            label = f"{ext} • Audio"
 
-        size = choice.get("filesize")
-        if isinstance(size, (int, float)) and size > 0:
-            parts.append(format_bytes(int(size)))
+        size = choice.get("filesize") or choice.get("combined_size")
+        if isinstance(size, (int, float)) and size > 50 * 1024:
+            label += f" — {format_bytes(int(size))}"
 
-        ext = str(choice.get("ext") or "")
-        if ext:
-            parts.append(ext.upper())
-
-        return " — ".join(parts)
+        return label
 
     def selected_selector(self) -> str:
         """Return the chosen yt-dlp selector, empty for the automatic default."""

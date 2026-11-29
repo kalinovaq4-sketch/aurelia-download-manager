@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
 
 from download_manager.i18n import tr
 from download_manager.models import DownloadStatus
-from download_manager.progress import format_bytes, format_eta, format_speed
+from download_manager.progress import format_bytes, format_eta, format_speed_full
 from download_manager.ui.theme import scale, tinted_icon_pixmap
 
 
@@ -159,6 +159,7 @@ class DownloadDetailsPanel(QWidget):
 
         # Progress bar
         self.progress_bar = QProgressBar()
+        self.progress_bar.setAccessibleName(tr("details.progress"))
         self.progress_bar.setTextVisible(True)
         self.progress_bar.setFixedHeight(scale(8))
         self.progress_bar.setFormat("%v%")
@@ -217,7 +218,7 @@ class DownloadDetailsPanel(QWidget):
         self._size_label.setText(
             f"{format_bytes(status.downloaded)} / {format_bytes(status.total_size)}"
         )
-        self._speed_label.setText(format_speed(status.speed or 0))
+        self._speed_label.setText(format_speed_full(status.speed or 0))
         self._eta_label.setText(format_eta(status.eta_seconds or 0))
         percent = int(status.percent_complete)
         self._progress_label.setText(f"{percent}%")

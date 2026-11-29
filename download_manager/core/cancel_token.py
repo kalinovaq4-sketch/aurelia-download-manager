@@ -4,6 +4,8 @@ import asyncio
 import threading
 from dataclasses import dataclass, field
 
+from ..exceptions import CancelledError
+
 
 @dataclass
 class CancelToken:

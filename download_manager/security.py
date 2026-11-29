@@ -68,9 +68,8 @@ class SecurityValidator:
             raise SecurityError(f"Access to private IP {hostname} is blocked")
 
         # Validate port
-        if parsed.port is not None:
-            if not (1 <= parsed.port <= 65535):
-                raise ValidationError(f"Invalid port: {parsed.port}")
+        if parsed.port is not None and not (1 <= parsed.port <= 65535):
+            raise ValidationError(f"Invalid port: {parsed.port}")
 
         return url
 
@@ -96,7 +95,7 @@ class SecurityValidator:
             try:
                 ips = socket.getaddrinfo(hostname, None, socket.AF_INET)
                 for ip_info in ips:
-                    ip_str = ip_info[4][0]
+                    ip_str = str(ip_info[4][0])
                     if SecurityValidator._ip_in_ranges(ip_str, BLOCKED_IP_RANGES):
                         return True
             except socket.gaierror:
@@ -193,7 +192,7 @@ class SecurityValidator:
 
             return resolved
         except (ValueError, RuntimeError) as e:
-            raise SecurityError(f"Invalid path: {e}")
+            raise SecurityError(f"Invalid path: {e}") from e
 
     @staticmethod
     def generate_secure_token(length: int = 32) -> str:

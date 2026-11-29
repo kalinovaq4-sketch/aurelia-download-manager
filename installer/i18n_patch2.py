@@ -30,4 +30,3 @@ for lang, keys in extras.items():
         data[k] = v
     out = json.dumps(data, ensure_ascii=False, indent=2)
     p.write_text(out, encoding="utf-8")
-    print("updated", lang, len(keys), "keys")

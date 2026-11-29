@@ -50,11 +50,11 @@ class SingleInstanceGuard(QObject):
     def _notify_existing_instance(self) -> None:
         client = QLocalSocket()
         client.connectToServer(self.name)
-        if client.waitForConnected(1000):
+        if client.waitForConnected(5000):
             client.write(b"activate\n")
             client.flush()
-            client.waitForBytesWritten(1000)
-            if client.waitForReadyRead(1000):
+            client.waitForBytesWritten(5000)
+            if client.waitForReadyRead(5000):
                 client.readAll()
             client.disconnectFromServer()
 
@@ -64,7 +64,8 @@ class SingleInstanceGuard(QObject):
             self._connections.add(client)
             client.readyRead.connect(lambda socket=client: self._read_activation(socket))
             client.disconnected.connect(lambda socket=client: self._discard_connection(socket))
-            client.readyRead.emit()
+            if client.bytesAvailable() > 0:
+                self._read_activation(client)
 
     def _discard_connection(self, client: QLocalSocket) -> None:
         self._connections.discard(client)
@@ -73,7 +74,7 @@ class SingleInstanceGuard(QObject):
     def _read_activation(self, client: QLocalSocket) -> None:
         if client.property("activation_processed"):
             return
-        payload = bytes(client.readAll())
+        payload = client.readAll().data()
         if b"activate" in payload:
             client.setProperty("activation_processed", True)
             self.activated.emit()

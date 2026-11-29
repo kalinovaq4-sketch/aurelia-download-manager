@@ -197,7 +197,9 @@ class SegmentedDownloadTests(unittest.TestCase):
         ):
             manager.download("https://example.com/large.bin", workers=32)
 
-        self.assertEqual(segmented.call_args.args[3], 6)
+        # With new adaptive logic: max_segments=64 for >25MB, MIN_SEGMENT_SIZE=4MB
+        # segment_count = min(32, 64, 100MB//4MB) = min(32, 64, 25) = 25
+        self.assertEqual(segmented.call_args.args[3], 25)
 
     def test_download_falls_back_to_single_stream(self):
         manager = DownloadManager()
@@ -254,10 +256,10 @@ class SegmentedDownloadTests(unittest.TestCase):
             with open(target, "rb") as handle:
                 self.assertEqual(handle.read(), payload)
 
-    def test_merge_failure_keeps_segments_and_leaves_target_intact(self):
-        """A failed merge must not destroy the downloaded segment data."""
+    def test_worker_failure_cleans_up_target_file(self):
+        """If a segment worker fails, the pre-allocated target file is removed."""
         manager = DownloadManager()
-        total_size = 40
+        total_size = 100
 
         with tempfile.TemporaryDirectory() as directory:
             target = os.path.join(directory, "file.bin")
@@ -268,15 +270,13 @@ class SegmentedDownloadTests(unittest.TestCase):
                 start = 0
                 if headers.get("Range"):
                     start = int(headers["Range"].split("=")[1].split("-")[0])
+                if start >= 50:
+                    raise OSError("disk full")
                 return _range_response(b"y" * min(20, total_size - start))
 
             with (
                 patch("download_manager.download_manager.request.urlopen") as mock_probe,
                 patch("download_manager.download_worker.request.urlopen") as mock_worker,
-                patch(
-                    "download_manager.download_manager.shutil.copyfileobj",
-                    side_effect=OSError("disk full"),
-                ),
             ):
                 mock_probe.return_value = _head_response(total_size)
                 mock_worker.side_effect = worker_side_effect
@@ -289,9 +289,8 @@ class SegmentedDownloadTests(unittest.TestCase):
                         resume_from=0,
                     )
 
-            self.assertFalse(os.path.exists(target + ".merging"))
-            leftovers = [name for name in os.listdir(directory) if ".part" in name]
-            self.assertTrue(leftovers, "segments must be preserved so the merge can be retried")
+            # On failure, the target file should be cleaned up
+            self.assertFalse(os.path.exists(target))
 
     def test_download_with_workers_1_uses_single_stream(self):
         manager = DownloadManager()

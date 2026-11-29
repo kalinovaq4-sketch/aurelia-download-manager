@@ -5,7 +5,7 @@ import logging
 from collections.abc import Callable
 
 from ..core.cancel_token import CancelToken
-from ..exceptions import ConversionError
+from ..exceptions import CancelledError, ConversionError
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +41,7 @@ class AsyncFFmpeg:
         )
 
         assert process.stdout is not None
+        assert process.stderr is not None
         stderr_lines: list[str] = []
 
         try:

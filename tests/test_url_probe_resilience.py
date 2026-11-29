@@ -242,7 +242,7 @@ class DownloadDialogUpgradeTests(unittest.TestCase):
         from download_manager.ui.download_dialog import DownloadDialog
 
         dialog = DownloadDialog(filename="clip.mp4")
-        audio_index = dialog.format_combo.findText("Audio MP3 (192 kbps Woofer/Radio Standard)")
+        audio_index = dialog.format_combo.findText("MP3 • 192 kbps (Standard)")
         dialog.format_combo.setCurrentIndex(audio_index)
         self.assertTrue(dialog.filename_input.text().endswith(".mp3"))
         self.assertEqual(dialog.category_combo.currentData(), "Music")

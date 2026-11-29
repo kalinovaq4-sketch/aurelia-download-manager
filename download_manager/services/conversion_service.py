@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..core.cancel_token import CancelToken
-from ..exceptions import ConversionError
+from ..exceptions import CancelledError, ConversionError
 from ..protocols import ConverterProtocol
 
 logger = logging.getLogger(__name__)
@@ -107,7 +107,9 @@ def get_profile(key: str) -> ConversionProfile:
         return PROFILES[key]
     except KeyError:
         valid = ", ".join(sorted(PROFILES))
-        raise ConversionError(f"Unknown conversion profile '{key}'. Expected one of: {valid}")
+        raise ConversionError(
+            f"Unknown conversion profile '{key}'. Expected one of: {valid}"
+        ) from None
 
 
 def default_target(
@@ -249,6 +251,7 @@ def _probe_duration_with_ffprobe(source: Path, ffprobe_path: str) -> float | Non
         ],
         capture_output=True,
         text=True,
+        errors="replace",
         timeout=30,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -266,6 +269,7 @@ def _probe_duration_with_ffmpeg(source: Path, ffmpeg_path: str) -> float | None:
         [ffmpeg_path, "-hide_banner", "-i", str(source)],
         capture_output=True,
         text=True,
+        errors="replace",
         timeout=30,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -326,6 +330,7 @@ def preferred_h264_encoder(ffmpeg_path: str) -> str:
         [ffmpeg_path, "-hide_banner", "-encoders"],
         capture_output=True,
         text=True,
+        errors="replace",
         timeout=10,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -365,6 +370,7 @@ def probe_streams(source: Path, ffprobe_path: str) -> dict[str, dict[str, str]]:
         ],
         capture_output=True,
         text=True,
+        errors="replace",
         timeout=30,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -449,8 +455,15 @@ class ConversionService(ConverterProtocol):
 
         target.parent.mkdir(parents=True, exist_ok=True)
         staging = target.with_name(f"{target.stem}.converting{target.suffix}")
-        duration = probe_duration(source, self.resolve_ffprobe(), ffmpeg_path)
-        streams = probe_streams(source, self.resolve_ffprobe())
+        ffprobe_path = self.resolve_ffprobe()
+        if ffprobe_path is None:
+            raise ConversionError(
+                "FFprobe is not available. Install FFmpeg or the imageio-ffmpeg package.",
+                source=source,
+                profile=profile,
+            )
+        duration = probe_duration(source, ffprobe_path, ffmpeg_path)
+        streams = probe_streams(source, ffprobe_path)
         commands: list[list[str]] = []
 
         if _can_stream_copy(resolved, streams, audio_bitrate):
@@ -535,6 +548,7 @@ class ConversionService(ConverterProtocol):
                 stdout=subprocess.PIPE,
                 stderr=diagnostics,
                 text=True,
+                errors="replace",
                 bufsize=1,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )

@@ -135,10 +135,9 @@ def main() -> int:
     )
 
     if not args.command or args.command == "download":
-        if not args.command:
-            if not args.urls:
-                parser.print_help()
-                return 0
+        if not args.command and not args.urls:
+            parser.print_help()
+            return 0
         return _cmd_download(args)
 
     if args.command == "autostart":

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -30,9 +31,9 @@ class DownloadItemViewModel:
 
     @property
     def formatted_speed(self) -> str:
-        from download_manager.progress import format_speed
+        from download_manager.progress import format_speed_full
 
-        return format_speed(self.speed)
+        return format_speed_full(self.speed)
 
     @property
     def formatted_eta(self) -> str:
@@ -74,8 +75,6 @@ class BaseViewModel(QObject):
 
     def _flush_updates(self) -> None:
         for callback in self._pending_updates.values():
-            try:
+            with contextlib.suppress(Exception):
                 callback()
-            except Exception:
-                pass
         self._pending_updates.clear()

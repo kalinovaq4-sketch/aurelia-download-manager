@@ -146,9 +146,9 @@ class AudioConverterTests(unittest.TestCase):
             with (
                 patch("download_manager.audio_converter.find_ffmpeg", return_value="ffmpeg"),
                 patch("download_manager.audio_converter.subprocess.Popen", side_effect=run_command),
+                self.assertRaises(InterruptedError),
             ):
-                with self.assertRaises(InterruptedError):
-                    convert_to_mp3(source, cancel_event=cancel)
+                convert_to_mp3(source, cancel_event=cancel)
 
             self.assertFalse((Path(directory) / "source.mp3").exists())
             self.assertTrue(source.exists())

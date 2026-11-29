@@ -111,11 +111,11 @@ class UpdaterTests(unittest.TestCase):
             def download(self, _url: str, *, destination: str) -> str:
                 raise OSError("network unavailable")
 
-        with patch("download_manager.updater.urllib.request.urlopen") as urlopen:
-            with self.assertRaisesRegex(OSError, "network unavailable"):
-                download_app_installer(
-                    FailingDownloadManager(), "https://aditsoftcare.com/setup.exe"
-                )
+        with (
+            patch("download_manager.updater.urllib.request.urlopen") as urlopen,
+            self.assertRaisesRegex(OSError, "network unavailable"),
+        ):
+            download_app_installer(FailingDownloadManager(), "https://aditsoftcare.com/setup.exe")
         urlopen.assert_not_called()
 
     def test_updates_require_https(self) -> None:

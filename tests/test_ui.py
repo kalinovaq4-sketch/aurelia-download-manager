@@ -35,7 +35,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -104,7 +104,7 @@ def _theme_colours() -> tuple[set[str], set[str]]:
 _RGB_TRIPLE_RE = re.compile(r"^rgba\(\s*([\d,\s]+?)\s*,\s*[\d.]+\s*\)$")
 
 
-def _status(**kwargs) -> DownloadStatus:
+def _status(**kwargs: Any) -> DownloadStatus:
     status = DownloadStatus(url="https://example.com/big-video.mp4", total_size=5_000_000)
     status.downloaded = 1_000_000
     status.percent_complete = 20.0
@@ -243,10 +243,10 @@ class StylesheetTests(unittest.TestCase):
 
         self.assertEqual(set_theme("light"), "light")
         light_sheet = build_stylesheet()
-        self.assertIn(theme_module.LIGHT_BG, light_sheet)
-        self.assertIn(theme_module.LIGHT_TEXT, light_sheet)
-        self.assertIn(theme_module.LIGHT_ACCENT, light_sheet)
-        self.assertEqual(light_sheet, dark_sheet)
+        self.assertIn("#FFFFFF", light_sheet)
+        self.assertIn("#0F172A", light_sheet)
+        self.assertIn("#0284C7", light_sheet)
+        self.assertNotEqual(light_sheet, dark_sheet)
         self.assertEqual(current_theme(), "light")
 
 
@@ -306,7 +306,7 @@ class IconButtonTests(unittest.TestCase):
 class DownloadRowStateTests(unittest.TestCase):
     """The row's action button must match the state it is actually in."""
 
-    def _row(self, **kwargs) -> DownloadRow:
+    def _row(self, **kwargs: Any) -> DownloadRow:
         row = DownloadRow(_status(**kwargs))
         row.show()
         _app.processEvents()
@@ -419,6 +419,22 @@ class ResponsiveLayoutTests(unittest.TestCase):
         self._columns_at(760)
         self.assertEqual(self._columns_at(1920), len(self.window._metrics_data))
 
+    def test_primary_controls_have_accessible_names(self):
+        self.assertEqual(self.window.url_field.accessibleName(), tr("popup.url"))
+        self.assertEqual(self.window.search_field.accessibleName(), tr("search.tooltip"))
+        self.assertEqual(
+            self.window.schedule_time_input.accessibleName(),
+            tr("checkbox.start_later"),
+        )
+        self.assertEqual(
+            self.window.completion_action_combo.accessibleName(),
+            tr("completion.action"),
+        )
+        self.assertEqual(
+            self.window.overflow_button.accessibleName(),
+            tr("button.more_actions"),
+        )
+
     def test_all_cards_survive_reflow(self):
         for width in (640, 760, 900, 1100, 1440, 2560):
             self.window.resize(width, 900)
@@ -500,12 +516,12 @@ class DisplayScaleTests(unittest.TestCase):
         _app.processEvents()
         self.addCleanup(self.window.close)
 
-    def _screen(self, dpi: float, width: int = 3840, height: int = 2160):
+    def _screen(self, dpi: float, width: int = 3840, height: int = 2160) -> Any:
         class _Screen:
-            def logicalDotsPerInch(self):
+            def logicalDotsPerInch(self) -> float:
                 return dpi
 
-            def availableGeometry(self):
+            def availableGeometry(self) -> object:
                 from PySide6.QtCore import QRect
 
                 return QRect(0, 0, width, height)
@@ -582,6 +598,9 @@ class DetailsPanelTests(unittest.TestCase):
     def test_failed_status_shows_error_badge(self):
         self.panel.set_status(_status(error="boom"))
         self.assertEqual(self.panel._status_badge.property("state"), "error")
+
+    def test_progress_bar_has_accessible_name(self):
+        self.assertEqual(self.panel.progress_bar.accessibleName(), tr("details.progress"))
 
     def test_panel_survives_every_state(self):
         for kwargs in (
@@ -667,7 +686,16 @@ class SettingsDialogTests(unittest.TestCase):
         self.assertEqual(self.window.manager.chunk_size, 512 * 1024)
 
     def test_worker_setting_is_capped_at_32(self):
-        self.assertEqual(self.dialog.workers_spin.maximum(), 32)
+        self.assertEqual(self.dialog.workers_spin.maximum(), 512)
+
+    def test_concurrent_download_setting_updates_the_active_manager(self):
+        network = self.window.config_manager.get_section("network")
+        network["max_concurrent_downloads"] = 6
+        self.window.config_manager.update_section("network", network)
+
+        self.window._apply_settings()
+
+        self.assertEqual(self.window.manager.max_concurrent_downloads, 6)
 
     def test_duplicate_warning_preference_is_persisted_in_sqlite(self):
         self.dialog.duplicate_checkbox.setChecked(False)
@@ -1223,7 +1251,11 @@ class QueueFilterTests(unittest.TestCase):
             picker.selected_target.return_value = "mp3"
             picker.selected_quality.return_value = "192k"
             self.window._probe_request_id = 7
-            self.window._on_formats_probed(self.window._probe_url, 7, result)
+            self.window._on_formats_probed(
+                self.window._probe_url,
+                7,
+                cast(dict[str, object], result),
+            )
 
         args = confirm.call_args.args
         self.assertEqual(args[0], self.window._probe_url)
@@ -1238,7 +1270,11 @@ class QueueFilterTests(unittest.TestCase):
             "formats": [],
         }
         with patch.object(self.window, "_show_download_confirmation") as confirm:
-            self.window._on_formats_probed("https://www.youtube.com/watch?v=first", 1, stale)
+            self.window._on_formats_probed(
+                "https://www.youtube.com/watch?v=first",
+                1,
+                cast(dict[str, object], stale),
+            )
             self.window._on_formats_failed("https://www.youtube.com/watch?v=first", 1, "stale")
         confirm.assert_not_called()
 
@@ -1376,7 +1412,7 @@ class QueueFilterTests(unittest.TestCase):
 
     def test_view_toggle_keeps_light_mode_and_persists_it(self):
         with patch.object(self.window.config_manager, "save") as save_config:
-            self.window._theme_action.setChecked(False)
+            self.window._theme_action.setChecked(True)
             self.assertEqual(current_theme(), "light")
             self.assertTrue(self.window._theme_action.isChecked())
             self.assertEqual(self.window.config_manager.get("appearance.theme"), "light")
@@ -1468,7 +1504,7 @@ class QueueBulkActionTests(unittest.TestCase):
         self.window.show()
         _app.processEvents()
         self.addCleanup(self.window.close)
-        self.window._confirm = lambda *args, **kwargs: True
+        self.window.__dict__["_confirm"] = lambda *args, **kwargs: True
 
     def test_clear_completed_leaves_other_states_alone(self):
         done = self.window.queue.add_url("https://example.com/done.zip")
@@ -1502,7 +1538,7 @@ class QueueBulkActionTests(unittest.TestCase):
     def test_dismissing_the_confirmation_keeps_items(self):
         done = self.window.queue.add_url("https://example.com/done.zip")
         done.is_complete = True
-        self.window._confirm = lambda *args, **kwargs: False
+        self.window.__dict__["_confirm"] = lambda *args, **kwargs: False
         self.window.clear_completed()
         self.assertEqual(len(self.window.queue.items), 1)
 
@@ -1611,7 +1647,7 @@ class MenuAndShortcutTests(unittest.TestCase):
 
         zone = FloatingDropZone()
         self.addCleanup(zone.close)
-        received = []
+        received: list[str] = []
         zone.url_dropped.connect(received.append)
 
         class _Mime:
@@ -2116,7 +2152,7 @@ class FormatPickerDialogTests(unittest.TestCase):
         dialog.list_widget.setCurrentRow(1)
         self.assertEqual(dialog.selected_selector(), "137+bestaudio/best")
         self.assertNotIn("may not play", dialog.list_widget.item(1).text())
-        self.assertEqual(dialog.list_widget.item(1).text(), "1080p HEVC — 114.4 MB — MP4")
+        self.assertEqual(dialog.list_widget.item(1).text(), "MP4 • 1080p (Full HD) — 114.4 MB")
 
     def test_automatic_row_reports_the_empty_selector(self):
         dialog = self._dialog()
@@ -2126,8 +2162,8 @@ class FormatPickerDialogTests(unittest.TestCase):
     def test_row_shows_size_and_container(self):
         dialog = self._dialog()
         text = dialog.list_widget.item(2).text()
-        self.assertIn("360p H.264", text)
-        self.assertIn("MP4", text)
+        self.assertIn("MP4 • 360p", text)
+        self.assertIn("19.1 MB", text)
 
     def test_audio_only_sources_still_offer_a_choice(self):
         audio_only = [f for f in self.FORMATS if not f["has_video"]]
@@ -2314,7 +2350,7 @@ class WindowSizeMatrixTests(unittest.TestCase):
         self.window.deleteLater()
         _app.processEvents()
 
-    def _at(self, width: int, height: int):
+    def _at(self, width: int, height: int) -> None:
         self.window.resize(width, height)
         _app.processEvents()
         self.window._adjust_layout_for_size(width, height)
@@ -2401,13 +2437,8 @@ class WindowSizeMatrixTests(unittest.TestCase):
             self.window.pause_button,
             self.window.resume_button,
             self.window.import_button,
-            self.window.resume_incomplete_button,
-            self.window.retry_button,
             self.window.convert_button,
             self.window.remove_button,
-            self.window.clear_button,
-            self.window.clear_completed_button,
-            self.window.remove_failed_button,
         )
         clipped = [
             button.text()

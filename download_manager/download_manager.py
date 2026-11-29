@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import shutil
@@ -35,10 +36,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from email.message import Message
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib import request
-
-_ORIGINAL_URLOPEN = request.urlopen
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 
@@ -46,6 +45,7 @@ from .bandwidth import BandwidthLimiter
 from .categories import MEDIA_HOSTNAMES, category_directory, category_for_url
 from .config import (
     DEFAULT_CHUNK_SIZE,
+    DEFAULT_MAX_CONCURRENT_DOWNLOADS,
     DEFAULT_MAX_DOWNLOAD_SPEED,
     DEFAULT_MAX_WORKERS,
     DEFAULT_TIMEOUT,
@@ -67,18 +67,20 @@ from .range_support import build_ranges, supports_range
 from .resume import save_resume_state
 from .universal_extractor import (
     UniversalMediaExtractor,
+    extract_direct_stream_urls,
     is_manifest_url,
     resolve_link,
     sanitize_request_headers,
-    extract_direct_stream_urls,
 )
 from .url_validation import validate_url
 from .watermark_remover import WatermarkConfig, WatermarkRemover
 
+_ORIGINAL_URLOPEN = request.urlopen
+
 logger = logging.getLogger(__name__)
 
 UserAgent = "AureliaDownloadManager/1.0"
-MIN_SEGMENT_SIZE_BYTES = 16 * 1024 * 1024
+MIN_SEGMENT_SIZE_BYTES = 4 * 1024 * 1024
 
 
 class _YtdlpLoggerAdapter:
@@ -139,10 +141,31 @@ def _format_label(has_video: bool, height: int | None, vcodec: str) -> str:
 def build_format_choices(info: dict[str, Any]) -> list[dict[str, object]]:
     """Convert yt-dlp format metadata into a user-facing quality list.
 
-    Only formats that actually carry media are offered, duplicates caused by
-    separate video+audio streams are collapsed into a single merged choice, and
-    the result is ordered best-first.
+    Uses IDM-grade deduplication (one clean option per height tier) with
+    combined video+audio sizes. Falls back to the legacy per-codec listing
+    when the new dedup produces no entries.
     """
+    from .universal_extractor import deduplicate_video_formats
+
+    duration = float(info.get("duration") or 0.0) or None
+    # Estimate best audio size for combined-size calculation
+    best_audio_size = 0
+    for entry in info.get("formats") or []:
+        if not isinstance(entry, dict):
+            continue
+        acodec = str(entry.get("acodec") or "none")
+        if acodec != "none":
+            size = _estimate_entry_size(entry, duration)
+            if size > best_audio_size:
+                best_audio_size = size
+
+    deduped = deduplicate_video_formats(
+        list(info.get("formats") or []), duration=duration, best_audio_size=best_audio_size
+    )
+    if deduped:
+        return deduped
+
+    # Legacy fallback path
     choices: list[dict[str, object]] = []
     seen: set[tuple[str, int | None, str]] = set()
 
@@ -158,7 +181,8 @@ def build_format_choices(info: dict[str, Any]) -> list[dict[str, object]]:
         ext = str(entry.get("ext") or "").lower()
         exact_size = entry.get("filesize")
         approximate_size = entry.get("filesize_approx")
-        size = exact_size or approximate_size
+        size_value = exact_size or approximate_size
+        size = int(size_value) if isinstance(size_value, (int, float)) else 0
         has_video = vcodec != "none"
 
         # Collapse the per-codec variants yt-dlp lists for a single rendition.
@@ -193,6 +217,20 @@ def build_format_choices(info: dict[str, Any]) -> list[dict[str, object]]:
 
     choices.sort(key=_sort_key, reverse=True)
     return choices
+
+
+def _estimate_entry_size(entry: dict[str, object], duration: float | None) -> int:
+    """Best-effort byte size for one format entry (legacy fallback path)."""
+    exact = entry.get("filesize")
+    approx = entry.get("filesize_approx")
+    if isinstance(exact, (int, float)) and exact > 0:
+        return int(exact)
+    if isinstance(approx, (int, float)) and approx > 0:
+        return int(approx)
+    tbr = entry.get("tbr")
+    if duration and isinstance(tbr, (int, float)) and tbr > 0:
+        return int((tbr * 1000 / 8) * duration)
+    return 0
 
 
 def _selected_stream_codecs(info: dict[str, Any]) -> tuple[bool, str, str]:
@@ -331,14 +369,14 @@ def _tune_socket(response: Any) -> None:
     sock = getattr(response, "sock", None)
     if sock is None:
         return
-    try:
+    with contextlib.suppress(OSError):
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    except OSError:
-        pass
-    try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
-    except OSError:
-        pass
+    with contextlib.suppress(OSError):
+        # 16 MB receive buffer for high-latency international servers
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16 * 1024 * 1024)
+    with contextlib.suppress(OSError):
+        # 16 MB send buffer
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024 * 1024)
 
 
 class DownloadManager:
@@ -357,9 +395,12 @@ class DownloadManager:
             DEFAULT_MAX_WORKERS, max(1, workers if workers is not None else DEFAULT_WORKERS)
         )
         self.max_workers: int = DEFAULT_MAX_WORKERS
+        self.max_concurrent_downloads: int = DEFAULT_MAX_CONCURRENT_DOWNLOADS
         self.chunk_size: int = max(64 * 1024, DEFAULT_CHUNK_SIZE)
         self.timeout: int = max(5, DEFAULT_TIMEOUT)
         self.max_download_speed = DEFAULT_MAX_DOWNLOAD_SPEED
+        self._target_reservation_lock = threading.Lock()
+        self._reserved_output_paths: set[Path] = set()
         self.watermark_remover: WatermarkRemover | None = (
             WatermarkRemover(
                 enabled=True,
@@ -377,10 +418,11 @@ class DownloadManager:
         self.yt_dlp_http_chunk_size: int = DEFAULT_YT_DLP_HTTP_CHUNK_SIZE
         self.yt_dlp_retries: int = DEFAULT_YT_DLP_RETRIES
         logger.debug(
-            "DownloadManager initialised (output_dir=%s, workers=%d, max_workers=%d, chunk_size=%d, timeout=%d)",
+            "DownloadManager initialised (output_dir=%s, workers=%d, max_workers=%d, max_concurrent_downloads=%d, chunk_size=%d, timeout=%d)",
             self.output_dir,
             self.workers,
             self.max_workers,
+            self.max_concurrent_downloads,
             self.chunk_size,
             self.timeout,
         )
@@ -422,25 +464,18 @@ class DownloadManager:
         return target
 
     def _unique_target_path(self, target: str) -> str:
-        """Return *target* unless a file already exists there, in which case
-        append `` (1)``, `` (2)``, … before the extension so concurrent
-        downloads with the same suggested filename never overwrite each other.
-
-        An explicit user-supplied file path is returned unchanged; only
-        auto-generated names in the output directory are de-conflicted.
-        """
+        """Reserve a collision-free target for an auto-generated output name."""
         path = Path(target)
-        if not path.exists():
-            return str(path)
-        stem = path.stem
-        suffix = path.suffix
-        parent = path.parent
-        counter = 1
-        while True:
-            candidate = parent / f"{stem} ({counter}){suffix}"
-            if not candidate.exists():
-                return str(candidate)
-            counter += 1
+        with self._target_reservation_lock:
+            candidate = path
+            stem = path.stem
+            suffix = path.suffix
+            counter = 1
+            while candidate.exists() or candidate in self._reserved_output_paths:
+                candidate = path.parent / f"{stem} ({counter}){suffix}"
+                counter += 1
+            self._reserved_output_paths.add(candidate)
+            return str(candidate)
 
     @staticmethod
     def _is_youtube_url(url: str) -> bool:
@@ -532,10 +567,9 @@ class DownloadManager:
         """Prefer client handshakes that do not need a JS runtime.
 
         yt-dlp's default client list tries the full browser first, which means a
-        signature-cipher round-trip on every probe. The mobile/embedded clients
-        answer with the same renditions without that work, so quality scanning
-        drops from several seconds to well under one. ``web`` stays in the list
-        as a fallback for sites that ignore the others.
+        signature-cipher round-trip on every probe. Multiple lightweight clients
+        (Android, tv_embedded, iOS, web) are tried in sequence so quality scanning
+        exposes all resolution tiers including adaptive video-only streams.
         """
         return {
             "youtube": [
@@ -589,7 +623,7 @@ class DownloadManager:
             "noplaylist": True,
             "skip_download": True,
             "logger": _YtdlpLoggerAdapter(),
-            "socket_timeout": 12,
+            "socket_timeout": 8,
             "extractor_args": self._fast_extractor_args(),
             **self._js_runtime_options(),
         }
@@ -624,7 +658,7 @@ class DownloadManager:
         """
         metadata = self.probe_download_metadata(url)
         filename = str(metadata.get("filename") or filename_from_url(url))
-        size = int(metadata.get("size") or 0)
+        size = int(cast(int, metadata.get("size")) or 0)
         if metadata.get("probe_error") and size <= 0:
             raise RuntimeError("Could not reach URL — check your connection or verify the link.")
         return {
@@ -649,6 +683,7 @@ class DownloadManager:
         convert_profile: str | None = None,
         convert_quality: str | None = None,
         request_headers: dict[str, str] | None = None,
+        skip_normalization: bool = False,
     ) -> str:
         """Download media using direct stream URLs when available (hyper-speed engine).
 
@@ -724,7 +759,7 @@ class DownloadManager:
         media_info: dict[str, object] = {}
         with yt_dlp.YoutubeDL(info_options) as downloader:
             try:
-                media_info = downloader.extract_info(url, download=False) or {}
+                media_info = dict(downloader.extract_info(url, download=False) or {})
             except getattr(yt_dlp, "DownloadError", RuntimeError) as exc:
                 raise RuntimeError(self._explain_extractor_error(url, str(exc))) from exc
 
@@ -740,8 +775,8 @@ class DownloadManager:
             # Probe the direct URL for size and range support
             total_size, range_supported = self._probe_server(direct_url, request_headers or {})
             if total_size > 0 and range_supported:
-                # Use adaptive segment count: 32 for large files
-                num_segments = 32 if total_size > 25 * 1024 * 1024 else 16
+                # Use adaptive segment count: 32 for files >= 20 MB, 16 below
+                num_segments = 32 if total_size >= 20 * 1024 * 1024 else 16
 
                 # Determine output filename from media info
                 title = str(media_info.get("title") or "video")
@@ -750,7 +785,7 @@ class DownloadManager:
                     ext = ".mp3"
                 safe_title = sanitize_filename(title)
                 output_name = f"{safe_title}{ext}"
-                output_path = target_path.parent / output_name
+                output_path = Path(self._unique_target_path(str(target_path.parent / output_name)))
 
                 def direct_progress(downloaded: int, total: int) -> None:
                     if progress_callback:
@@ -763,14 +798,12 @@ class DownloadManager:
                     num_segments,
                     progress_callback=direct_progress,
                     cancel_event=cancel_event,
-                    bandwidth_limiter=BandwidthLimiter(self.max_download_speed)
-                    if self.max_download_speed > 0
-                    else None,
+                    bandwidth_limiter=None,
                     request_headers=request_headers,
                 )
 
                 # Post-process if needed (convert to MP3, etc.)
-                if apply_profile := (
+                if not skip_normalization and (
                     convert_profile is not None
                     or Path(result_path).suffix.lower() in VIDEO_EXTENSIONS
                 ):
@@ -784,10 +817,16 @@ class DownloadManager:
                 "Direct URL not range-supported or no size, falling back to yt-dlp: %s", url
             )
 
-        # Phase 3: Fallback to standard yt-dlp download with optimized settings
+        # Phase 3: Fallback to standard yt-dlp download with optimized settings.
+        # Each extraction is isolated in a temporary directory so concurrent jobs
+        # cannot rename or normalize the same title/format files.
         logger.info("Falling back to yt-dlp download: %s", url)
         output_name = "%(title)s [%(format_id)s].%(ext)s" if media_format else "%(title)s.%(ext)s"
-        output_template = str(target_path.parent / output_name)
+        staging_directory = tempfile.TemporaryDirectory(
+            prefix=".aurelia-media-",
+            dir=target_path.parent,
+        )
+        output_template = str(Path(staging_directory.name) / output_name)
 
         def progress_hook(payload: dict[str, object]) -> None:
             if cancel_event is not None and cancel_event.is_set():
@@ -819,7 +858,7 @@ class DownloadManager:
             "concurrent_fragment_downloads": self.yt_dlp_concurrent_fragments,
             "buffersize": self.yt_dlp_buffer_size,
             "http_chunk_size": self.yt_dlp_http_chunk_size,
-            "socket_timeout": max(self.timeout, 300),
+            "socket_timeout": 15,
             "retries": self.yt_dlp_retries,
             "fragment_retries": self.yt_dlp_retries,
             "file_access_retries": 5,
@@ -881,7 +920,12 @@ class DownloadManager:
             raise RuntimeError("FFmpeg is required to produce a compatible MP4 video download.")
         if ffmpeg_path and not convert_profile:
             final = _normalize_video_to_mp4(final, dict(info), ffmpeg_path, cancel_event)
-        return final.as_posix()
+
+        final_name = self._unique_target_path(str(target_path.parent / final.name))
+        final_target = Path(final_name)
+        if final.resolve() != final_target.resolve():
+            os.replace(final, final_target)
+        return final_target.as_posix()
 
     @staticmethod
     def _normalize_media_name(path: Path) -> Path:
@@ -1020,7 +1064,7 @@ class DownloadManager:
         fallback["filename"] = str(resolved.get("filename") or fallback["filename"])
         fallback["category"] = str(resolved.get("category") or "General")
         fallback["content_type"] = str(resolved.get("content_type") or content_type)
-        fallback["size"] = int(resolved.get("size") or 0)
+        fallback["size"] = int(cast(int, resolved.get("size")) or 0)
         fallback["resolved_kind"] = str(resolved.get("kind") or "")
         assets = resolved.get("assets")
         if isinstance(assets, list) and assets:
@@ -1177,13 +1221,15 @@ class DownloadManager:
             if start > end:
                 continue
 
-            segment_size = end - start + 1
+            def segment_callback(downloaded: int, index: int = i) -> None:
+                seg_progress(index, downloaded)
+
             worker = DownloadWorker(
                 url,
                 start,
                 end,
                 target_path,  # Write directly to target file at offset
-                progress_callback=lambda downloaded, index=i: seg_progress(index, downloaded),
+                progress_callback=segment_callback,
                 cancel_event=cancel_event,
                 timeout=self.timeout,
                 chunk_size=self.chunk_size,
@@ -1237,34 +1283,10 @@ class DownloadManager:
             target_path.unlink(missing_ok=True)
             raise failed[0]
 
-        # Verify download completeness, then stage atomically before replacement.
+        # Verify download completeness.
         actual_size = target_path.stat().st_size if target_path.exists() else 0
         if actual_size != total_size:
             logger.warning("Download size mismatch: expected %d, got %d", total_size, actual_size)
-
-        part_paths: list[Path] = []
-        try:
-            with target_path.open("r+b") as assembled:
-                for index, (start, end) in enumerate(ranges):
-                    part_path = target_path.with_name(f"{target_path.name}.part{index}")
-                    part_paths.append(part_path)
-                    assembled.seek(start)
-                    data = assembled.read(max(0, end - start + 1))
-                    part_path.write_bytes(data)
-        except Exception:
-            raise
-
-        staging_path = target_path.with_name(target_path.name + ".merging")
-        staging_path.unlink(missing_ok=True)
-        try:
-            with target_path.open("rb") as source, staging_path.open("wb") as staged:
-                shutil.copyfileobj(source, staged)
-            staging_path.replace(target_path)
-            for part_path in part_paths:
-                part_path.unlink(missing_ok=True)
-        except Exception:
-            staging_path.unlink(missing_ok=True)
-            raise
 
         save_resume_state(target_path.with_suffix(target_path.suffix + ".resume.json"), total_size)
         logger.info("Segmented download complete: %s (%d bytes)", target_path, total_size)
@@ -1309,7 +1331,7 @@ class DownloadManager:
         target = self._resolve_target(validated_url, destination)
         target_path = Path(target)
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        active_limiter = bandwidth_limiter or BandwidthLimiter(self.max_download_speed)
+        active_limiter = bandwidth_limiter
 
         clean_headers = sanitize_request_headers(request_headers)
         if is_manifest_url(validated_url):
@@ -1342,6 +1364,7 @@ class DownloadManager:
                     convert_profile,
                     convert_quality,
                     clean_headers,
+                    False,  # skip_normalization not exposed at this level
                 )
             except (RuntimeError, OSError) as exc:
                 logger.warning(
@@ -1385,10 +1408,16 @@ class DownloadManager:
                             and cancel_event.is_set()
                         ):
                             raise InterruptedError("Download cancelled")
-                        chunk = response.read(active_limiter.chunk_size(self.chunk_size))
+                        read_size = (
+                            active_limiter.chunk_size(self.chunk_size)
+                            if active_limiter is not None
+                            else self.chunk_size
+                        )
+                        chunk = response.read(read_size)
                         if not chunk:
                             break
-                        active_limiter.wait_for_chunk(len(chunk), cancel_event)
+                        if active_limiter is not None:
+                            active_limiter.wait_for_chunk(len(chunk), cancel_event)
                         handle.write(chunk)
                         downloaded += len(chunk)
                         if progress_callback is not None:
@@ -1416,6 +1445,7 @@ class DownloadManager:
         convert_quality: str | None = None,
         request_headers: dict[str, str] | None = None,
         apply_profile: bool = True,
+        skip_normalization: bool = False,
     ) -> str:
         """Download a single URL, using segmented download when range requests are supported.
 
@@ -1428,14 +1458,17 @@ class DownloadManager:
             destination: Explicit output directory or file path.
             media_format: yt-dlp format selector for extracted media. When None
                 a broadly compatible H.264/AAC MP4 is preferred.
+            skip_normalization: If True, skip post-download video/audio normalization
+                (FFmpeg conversion) for maximum download speed. The file is saved
+                as-is from the server.
 
         Returns:
             The resolved path to the downloaded file.
         """
         validated_url = validate_url(url)
         resolved_dir = output_dir if output_dir is not None else self.output_dir
-        resolved_workers = min(32, max(1, workers if workers is not None else self.workers))
-        bandwidth_limiter = BandwidthLimiter(self.max_download_speed)
+        resolved_workers = min(self.max_workers, max(1, workers if workers is not None else self.workers))
+        bandwidth_limiter = BandwidthLimiter(self.max_download_speed) if self.max_download_speed > 0 else None
 
         clean_headers = sanitize_request_headers(request_headers)
         category = "Music" if convert_profile == "mp3" else category_for_url(validated_url)
@@ -1482,6 +1515,7 @@ class DownloadManager:
                     convert_profile,
                     convert_quality,
                     clean_headers,
+                    skip_normalization,
                 )
             except (RuntimeError, OSError) as exc:
                 logger.warning(
@@ -1491,12 +1525,13 @@ class DownloadManager:
                 )
             else:
                 result_suffix = Path(result).suffix.lower()
-                if apply_profile and convert_profile == "mp3":
+                if apply_profile and convert_profile == "mp3" and not skip_normalization:
                     result = _finalize_media_output(
                         result, convert_profile, convert_quality, cancel_event
                     )
                 elif (
                     apply_profile
+                    and not skip_normalization
                     and not convert_profile
                     and result_suffix in VIDEO_EXTENSIONS
                     and self._find_ffmpeg() is None
@@ -1511,11 +1546,17 @@ class DownloadManager:
         existing_size = target_path.stat().st_size if target_path.exists() else 0
         remaining_size = max(0, total_size - existing_size)
 
-        # Adaptive parallel engine: 16 streams base, scale to 32 for files > 25 MB
-        if total_size > 25 * 1024 * 1024 and range_supported:
-            max_segments = 32
+        # Adaptive parallel engine: 64 streams base, scale to 512 for files > 1 GB, 256 for files > 500 MB, 128 for files > 100 MB
+        if total_size > 1024 * 1024 * 1024 and range_supported:
+            max_segments = 512
+        elif total_size > 500 * 1024 * 1024 and range_supported:
+            max_segments = 256
+        elif total_size > 100 * 1024 * 1024 and range_supported:
+            max_segments = 128
+        elif total_size > 25 * 1024 * 1024 and range_supported:
+            max_segments = 64
         else:
-            max_segments = 16
+            max_segments = 64
         segment_count = min(
             resolved_workers, max_segments, max(1, remaining_size // MIN_SEGMENT_SIZE_BYTES)
         )
@@ -1557,7 +1598,7 @@ class DownloadManager:
                 request_headers=clean_headers,
             )
 
-        if apply_profile or Path(result_path).suffix.lower() in VIDEO_EXTENSIONS:
+        if not skip_normalization and (apply_profile or Path(result_path).suffix.lower() in VIDEO_EXTENSIONS):
             result_path = _finalize_media_output(
                 result_path, convert_profile, convert_quality, cancel_event
             )
@@ -1587,10 +1628,7 @@ class DownloadManager:
         Each URL is dispatched as its own task; the number of parallel
         segments per download is controlled by *workers*.
         """
-        if isinstance(urls, str):
-            candidates = [urls]
-        else:
-            candidates = list(urls)
+        candidates = [urls] if isinstance(urls, str) else list(urls)
 
         if not candidates:
             return []

@@ -56,7 +56,7 @@ from PySide6.QtWidgets import (
 from download_manager.filename import filename_from_url
 from download_manager.i18n import tr
 from download_manager.models import DownloadStatus
-from download_manager.progress import format_bytes, format_eta, format_speed
+from download_manager.progress import format_bytes, format_eta, format_speed_full
 from download_manager.ui.theme import asset_path, fit_dialog_to_screen, scale
 
 
@@ -447,7 +447,7 @@ class DownloadPopup(QDialog):
             self._note = ""
         self._apply_detail()
 
-        self._metric_speed[2].setText(format_speed(status.speed))
+        self._metric_speed[2].setText(format_speed_full(status.speed))
         eta = status.eta_seconds or 0
         self._metric_eta[2].setText(format_eta(eta) if eta > 0 else tr("popup.eta_unknown"))
         self._metric_size[2].setText(self._size_detail(status))
@@ -593,7 +593,7 @@ class DownloadPopup(QDialog):
         # Speed and an estimate are only worth showing while bytes are moving;
         # a stalled transfer reads as zero, which is better than a stale figure.
         if status.is_running and status.speed > 0:
-            parts = [format_speed(status.speed)]
+            parts = [format_speed_full(status.speed)]
             eta = status.eta_seconds or 0
             if eta > 0:
                 parts.append(tr("popup.remaining") + ": " + format_eta(eta))

@@ -6,10 +6,11 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class NetworkConfig:
-    timeout: int = 60
-    chunk_size: int = 256 * 1024
-    max_workers: int = 32
-    default_workers: int = 16
+    timeout: int = 300
+    chunk_size: int = 16 * 1024 * 1024
+    max_workers: int = 512
+    default_workers: int = 256
+    max_concurrent_downloads: int = 1024
     user_agent: str = "AureliaDownloadManager/1.0"
     verify_ssl: bool = True
     follow_redirects: bool = True
@@ -22,9 +23,9 @@ class NetworkConfig:
 
 @dataclass(frozen=True)
 class YtDlpConfig:
-    concurrent_fragments: int = 16
-    buffer_size: int = 256 * 1024
-    http_chunk_size: int = 10 * 1024 * 1024
+    concurrent_fragments: int = 128
+    buffer_size: int = 16 * 1024 * 1024
+    http_chunk_size: int = 200 * 1024 * 1024
     retries: int = 10
 
 

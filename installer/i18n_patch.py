@@ -34,4 +34,3 @@ for lang, keys in extras.items():
     out = json.dumps(data, ensure_ascii=False, indent=2)
     out = out.replace(",\n  ", ",\n  ")
     path.write_text(out, encoding="utf-8")
-    print("updated", lang, len(keys), "keys")

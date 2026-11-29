@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ..config_models import YtDlpConfig
 from ..core.cancel_token import CancelToken
@@ -42,6 +43,47 @@ def _format_label(has_video: bool, height: int | None, vcodec: str) -> str:
 
 
 def build_format_choices(info: dict[str, Any]) -> list[FormatChoice]:
+    """Convert yt-dlp format metadata into FormatChoice entries.
+
+    Uses IDM-grade deduplication (one clean option per height tier) with
+    combined video+audio sizes. Falls back to the legacy per-codec listing
+    when the new dedup produces no entries.
+    """
+    from ..universal_extractor import deduplicate_video_formats
+
+    duration = float(info.get("duration") or 0.0) or None
+    best_audio_size = 0
+    for entry in info.get("formats") or []:
+        if not isinstance(entry, dict):
+            continue
+        acodec = str(entry.get("acodec") or "none")
+        if acodec != "none":
+            size = _estimate_entry_size(entry, duration)
+            if size > best_audio_size:
+                best_audio_size = size
+
+    deduped = deduplicate_video_formats(
+        list(info.get("formats") or []), duration=duration, best_audio_size=best_audio_size
+    )
+    if deduped:
+        return [
+            FormatChoice(
+                format_id=str(entry.get("format_id") or ""),
+                label=str(entry.get("label") or ""),
+                ext=str(entry.get("ext") or ""),
+                height=cast(int | None, entry.get("height")),
+                vcodec=str(entry.get("vcodec") or ""),
+                acodec=str(entry.get("acodec") or ""),
+                has_video=bool(entry.get("has_video")),
+                filesize=int(cast(int | None, entry.get("combined_size")) or 0),
+                size_is_approximate=True,
+                selector=str(entry.get("selector") or ""),
+                compatible=bool(entry.get("compatible")),
+            )
+            for entry in deduped
+        ]
+
+    # Legacy fallback path
     choices: list[FormatChoice] = []
     seen: set[tuple[str, int | None, str]] = set()
 
@@ -87,6 +129,20 @@ def build_format_choices(info: dict[str, Any]) -> list[FormatChoice]:
 
     choices.sort(key=lambda c: (bool(c.has_video), c.height or 0), reverse=True)
     return choices
+
+
+def _estimate_entry_size(entry: dict[str, object], duration: float | None) -> int:
+    """Best-effort byte size for one format entry (legacy fallback path)."""
+    exact = entry.get("filesize")
+    approx = entry.get("filesize_approx")
+    if isinstance(exact, (int, float)) and exact > 0:
+        return int(exact)
+    if isinstance(approx, (int, float)) and approx > 0:
+        return int(approx)
+    tbr = entry.get("tbr")
+    if duration and isinstance(tbr, (int, float)) and tbr > 0:
+        return int((tbr * 1000 / 8) * duration)
+    return 0
 
 
 class MediaExtractor(MediaExtractorProtocol):
@@ -176,9 +232,10 @@ class MediaExtractor(MediaExtractorProtocol):
         loop = asyncio.get_event_loop()
 
         def run_extraction() -> tuple[str, dict]:
-            with yt_dlp.YoutubeDL(options) as downloader:
+            info: dict | None = None
+            with yt_dlp.YoutubeDL(cast(Any, options)) as downloader:
                 try:
-                    info = downloader.extract_info(url, download=True)
+                    info = cast(dict[str, Any], downloader.extract_info(url, download=True))
                 except getattr(yt_dlp, "DownloadError", RuntimeError) as exc:
                     raise ExtractionError(
                         self._explain_extractor_error(url, str(exc)),
@@ -191,10 +248,13 @@ class MediaExtractor(MediaExtractorProtocol):
                         or "too many requests" in str(exc).lower(),
                     ) from exc
 
+                if info is None:
+                    raise ExtractionError("Media extraction returned no info.", url, "unknown")
+
                 candidates = [
                     Path(entry["filepath"]) for entry in info.get("requested_downloads") or []
                 ]
-                prepared = Path(downloader.prepare_filename(info))
+                prepared = Path(downloader.prepare_filename(cast(Any, info)))
                 candidates.append(prepared)
                 if ffmpeg_path:
                     candidates.append(prepared.with_suffix(".mp4"))
@@ -257,7 +317,7 @@ class MediaExtractor(MediaExtractorProtocol):
         loop = asyncio.get_event_loop()
 
         def run_probe() -> FormatProbeResult:
-            with yt_dlp.YoutubeDL(options) as downloader:
+            with yt_dlp.YoutubeDL(cast(Any, options)) as downloader:
                 try:
                     info = downloader.extract_info(url, download=False)
                 except getattr(yt_dlp, "DownloadError", RuntimeError) as exc:

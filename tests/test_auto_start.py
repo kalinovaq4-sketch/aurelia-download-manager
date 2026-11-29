@@ -71,67 +71,73 @@ class AutoStartManagerTests(unittest.TestCase):
     # --- Linux (called directly, no platform patching needed) ---
 
     def test_linux_enable_creates_desktop_file(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with patch.dict(os.environ, {"XDG_CONFIG_HOME": tmpdir}):
-                self.assertTrue(self.manager._linux_enable())
-                desktop = self.manager._linux_desktop_path()
-                self.assertTrue(desktop.exists())
-                content = desktop.read_text()
-                self.assertIn("Type=Application", content)
-                self.assertIn("Aurelia Download Manager", content)
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch.dict(os.environ, {"XDG_CONFIG_HOME": tmpdir}),
+        ):
+            self.assertTrue(self.manager._linux_enable())
+            desktop = self.manager._linux_desktop_path()
+            self.assertTrue(desktop.exists())
+            content = desktop.read_text()
+            self.assertIn("Type=Application", content)
+            self.assertIn("Aurelia Download Manager", content)
 
     def test_linux_disable_removes_desktop_file(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with patch.dict(os.environ, {"XDG_CONFIG_HOME": tmpdir}):
-                self.manager._linux_enable()
-                self.assertTrue(self.manager._linux_desktop_path().exists())
-                self.assertTrue(self.manager._linux_disable())
-                self.assertFalse(self.manager._linux_desktop_path().exists())
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch.dict(os.environ, {"XDG_CONFIG_HOME": tmpdir}),
+        ):
+            self.manager._linux_enable()
+            self.assertTrue(self.manager._linux_desktop_path().exists())
+            self.assertTrue(self.manager._linux_disable())
+            self.assertFalse(self.manager._linux_desktop_path().exists())
 
     def test_linux_is_enabled(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with patch.dict(os.environ, {"XDG_CONFIG_HOME": tmpdir}):
-                self.assertFalse(self.manager._linux_is_enabled())
-                self.manager._linux_enable()
-                self.assertTrue(self.manager._linux_is_enabled())
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch.dict(os.environ, {"XDG_CONFIG_HOME": tmpdir}),
+        ):
+            self.assertFalse(self.manager._linux_is_enabled())
+            self.manager._linux_enable()
+            self.assertTrue(self.manager._linux_is_enabled())
 
     # --- macOS (called directly with mocked Path.home) ---
 
     def test_macos_enable_creates_plist(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with (
-                patch.object(Path, "home", return_value=Path(tmpdir)),
-                patch("download_manager.auto_start.subprocess.run") as mock_run,
-            ):
-                self.assertTrue(self.manager._macos_enable())
-                plist_path = self.manager._macos_plist_path()
-                self.assertTrue(plist_path.exists())
-                content = plist_path.read_text()
-                self.assertIn("Label", content)
-                self.assertIn("ProgramArguments", content)
-                self.assertIn("RunAtLoad", content)
-                mock_run.assert_called()
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch.object(Path, "home", return_value=Path(tmpdir)),
+            patch("download_manager.auto_start.subprocess.run") as mock_run,
+        ):
+            self.assertTrue(self.manager._macos_enable())
+            plist_path = self.manager._macos_plist_path()
+            self.assertTrue(plist_path.exists())
+            content = plist_path.read_text()
+            self.assertIn("Label", content)
+            self.assertIn("ProgramArguments", content)
+            self.assertIn("RunAtLoad", content)
+            mock_run.assert_called()
 
     def test_macos_disable_removes_plist(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with (
-                patch.object(Path, "home", return_value=Path(tmpdir)),
-                patch("download_manager.auto_start.subprocess.run"),
-            ):
-                self.manager._macos_enable()
-                self.assertTrue(self.manager._macos_plist_path().exists())
-                self.manager._macos_disable()
-                self.assertFalse(self.manager._macos_plist_path().exists())
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch.object(Path, "home", return_value=Path(tmpdir)),
+            patch("download_manager.auto_start.subprocess.run"),
+        ):
+            self.manager._macos_enable()
+            self.assertTrue(self.manager._macos_plist_path().exists())
+            self.manager._macos_disable()
+            self.assertFalse(self.manager._macos_plist_path().exists())
 
     def test_macos_is_enabled(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with (
-                patch.object(Path, "home", return_value=Path(tmpdir)),
-                patch("download_manager.auto_start.subprocess.run"),
-            ):
-                self.assertFalse(self.manager._macos_is_enabled())
-                self.manager._macos_enable()
-                self.assertTrue(self.manager._macos_is_enabled())
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch.object(Path, "home", return_value=Path(tmpdir)),
+            patch("download_manager.auto_start.subprocess.run"),
+        ):
+            self.assertFalse(self.manager._macos_is_enabled())
+            self.manager._macos_enable()
+            self.assertTrue(self.manager._macos_is_enabled())
 
     # --- Windows ---
     #

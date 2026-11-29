@@ -124,8 +124,8 @@ class ConverterViewModel(BaseViewModel):
                 output = self._service.convert(
                     Path(task.source),
                     task.profile,
-                    progress_callback=progress_callback,
-                    cancel_token=cancel_token,
+                    progress=progress_callback,
+                    cancel=cancel_token,
                     audio_bitrate=audio_bitrate or None,
                 )
                 task.status = "completed"

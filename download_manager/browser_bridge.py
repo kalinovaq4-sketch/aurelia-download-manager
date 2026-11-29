@@ -253,6 +253,54 @@ class BrowserCaptureServer:
                         self._respond(400, {"error": "invalid URL batch payload"})
                     return
 
+                if self.path == "/open_download_dialog":
+                    if not _authorized(self):
+                        return
+                    if callback is None:
+                        self._respond(501, {"error": "download dialog handler not available"})
+                        return
+                    try:
+                        payload = _read_payload(self)
+                        url = str(payload.get("url", "")).strip()
+                        if not url.startswith(("http://", "https://")):
+                            raise ValueError("Only HTTP(S) URLs are supported")
+                        title = str(payload.get("title", "") or "")
+                        media_format = str(payload.get("format", "") or "").strip() or None
+                        ext = str(payload.get("ext", "") or "").strip()
+                        resolution = str(payload.get("resolution", "") or "").strip()
+                        quality_label = str(payload.get("quality_label", "") or "").strip()
+                        estimated_size = payload.get("estimated_size")
+                        if estimated_size is not None and (type(estimated_size) is not int or estimated_size < 0):
+                            raise ValueError("invalid estimated_size")
+                        has_video = bool(payload.get("has_video", False))
+                        request_id = payload.get("requestId")
+                        if request_id is not None and (type(request_id) is not int or request_id < 0):
+                            raise ValueError("invalid requestId")
+
+                        capture_result = callback(
+                            url,
+                            media_format,
+                            "",
+                            "",
+                            title=title,
+                            ext=ext,
+                            resolution=resolution,
+                            quality_label=quality_label,
+                            estimated_size=estimated_size,
+                            has_video=has_video,
+                            request_id=request_id,
+                        )
+                        if capture_result == "rejected":
+                            self._respond(409, {"error": "dialog was not accepted"})
+                            return
+                        queued: dict[str, str | int] = {"status": "dialog_opened"}
+                        if request_id is not None:
+                            queued["requestId"] = request_id
+                        self._respond(200, queued)
+                    except (ValueError, TypeError, json.JSONDecodeError):
+                        self._respond(400, {"error": "invalid dialog payload"})
+                    return
+
                 if self.path != "/capture":
                     self._respond(404, {"error": "not found"})
                     return
@@ -319,7 +367,7 @@ class BrowserCaptureServer:
                         if capture_result == "rejected":
                             self._respond(409, {"error": "capture was not accepted"})
                             return
-                    queued = {"status": "queued"}
+                    queued: dict[str, str | int] = {"status": "queued"}
                     if request_id is not None:
                         queued["requestId"] = request_id
                     self._respond(202, queued)

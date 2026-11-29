@@ -33,6 +33,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 from urllib.parse import urlencode, urlsplit
 
 try:
@@ -44,6 +45,7 @@ from PySide6.QtCore import (
     QDateTime,
     QEasingCurve,
     QEvent,
+    QFileSystemWatcher,
     QObject,
     QPoint,
     QPropertyAnimation,
@@ -82,6 +84,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QGraphicsBlurEffect,
+    QGraphicsEffect,
     QGridLayout,
     QHBoxLayout,
     QInputDialog,
@@ -106,7 +109,7 @@ from PySide6.QtWidgets import (
 
 from download_manager.__version__ import __version__
 from download_manager.browser_setup import bridge_is_running, start_background_bridge
-from download_manager.capture_inbox import drain_captures, touch_heartbeat
+from download_manager.capture_inbox import drain_captures, drain_dialog_requests, touch_heartbeat
 from download_manager.capture_registry import CaptureRegistry
 from download_manager.categories import category_directory, category_for_url
 from download_manager.config import (
@@ -131,27 +134,29 @@ from download_manager.duplicate_checker import (
 from download_manager.filename import filename_from_url, sanitize_filename
 from download_manager.i18n import set_language, tr
 from download_manager.models import DownloadQueue, DownloadStatus
-from download_manager.progress import format_bytes, format_eta, format_speed
+from download_manager.progress import format_bytes, format_eta, format_speed_full
 from download_manager.single_instance import SingleInstanceGuard
 from download_manager.sound_notifier import CompletionSoundNotifier
 from download_manager.ui.about_dialog import LicenseDialog
+from download_manager.ui.bridge_coordinator import BridgeCoordinator
 from download_manager.ui.convert_dialog import ConvertDialog
 from download_manager.ui.converter_widget import MediaConverterWidget
 from download_manager.ui.details_panel import DownloadDetailsPanel
 from download_manager.ui.download_confirmation_dialog import DownloadConfirmationDialog
-from download_manager.ui.download_popup import DownloadPopup
+from download_manager.ui.download_dialog import DownloadDialog
 from download_manager.ui.download_row import DownloadRow
 from download_manager.ui.duplicate_dialog import DuplicateWarningDialog
 from download_manager.ui.format_dialog import FormatPickerDialog, FormatProbingDialog
 from download_manager.ui.onboarding_dialog import OnboardingDialog
-from download_manager.ui.page_grabber_dialog import PageGrabberDialog
 from download_manager.ui.playlist_dialog import PlaylistDialog
+from download_manager.ui.probe_coordinator import ProbeCoordinator
 from download_manager.ui.scheduler_dialog import SchedulerDialog
 from download_manager.ui.settings_dialog import SettingsDialog
 from download_manager.ui.setup_dialog import SetupDialog
 from download_manager.ui.shutdown_dialog import ShutdownCountdownDialog
 from download_manager.ui.theme import (
     SCALE_EPSILON,
+    Mode,
     ScrollBarFadeController,
     asset_path,
     build_stylesheet,
@@ -164,6 +169,7 @@ from download_manager.ui.theme import (
     set_theme,
     tinted_icon_pixmap,
 )
+from download_manager.ui.update_coordinator import UpdateCoordinator
 from download_manager.url_validation import validate_url
 from download_manager.usage_stats import UsageStore
 
@@ -297,17 +303,17 @@ class _FormatProbeWorker(QThread):
     doing it inline would freeze the window on every pasted link.
     """
 
-    probed = Signal(str, "qint64", dict)
-    failed = Signal(str, "qint64", str)
+    probed = Signal(str, str, dict)
+    failed = Signal(str, str, str)
 
-    def __init__(self, manager: DownloadManager, url: str, request_id: int) -> None:
+    def __init__(self, manager: DownloadManager, url: str, request_id: str) -> None:
         super().__init__()
         self._manager = manager
         self._url = url
         self._request_id = request_id
 
     @property
-    def request_id(self) -> int:
+    def request_id(self) -> str:
         return self._request_id
 
     def run(self) -> None:
@@ -400,9 +406,14 @@ class DownloadWindow(QMainWindow):
             if not configured_directory or str(configured_directory) == "~/Downloads"
             else Path(str(configured_directory)).expanduser()
         )
+        network_config = self.config_manager.get_section("network")
         self.manager = DownloadManager(
             output_dir=output_directory,
             workers=int(download_config.get("workers", 16)),
+        )
+        self.manager.max_concurrent_downloads = max(
+            1,
+            int(network_config.get("max_concurrent_downloads", 1024)),
         )
         self.manager.chunk_size = max(64 * 1024, int(download_config.get("chunk_size", 262144)))
         self.manager.yt_dlp_concurrent_fragments = int(
@@ -418,7 +429,9 @@ class DownloadWindow(QMainWindow):
             download_config.get("yt_dlp_retries", DEFAULT_YT_DLP_RETRIES)
         )
         self.settings = QSettings("AditSoft Technologies Ltd.", "Aurelia Download Manager")
-        set_theme("light")
+        configured_theme = str(self.config_manager.get("appearance.theme", "dark") or "dark")
+        resolved_theme = configured_theme if configured_theme in ("light", "dark", "system") else "dark"
+        set_theme(cast(Mode, resolved_theme))
         self._clipboard_monitor_enabled = bool(
             self.settings.value("downloads/monitor_clipboard", False)
         )
@@ -430,10 +443,11 @@ class DownloadWindow(QMainWindow):
         self.settings.setValue("appearance/language", language)
 
         self._runner_thread: threading.Thread | None = None
+        self._forced_ready_status_ids: set[int] = set()
         self._shutting_down = False
         self._shutdown_prepared = False
         self._format_conversion_tasks: set[_FormatConversionTask] = set()
-        self._download_popup: DownloadPopup | None = None
+        self._download_popup: DownloadDialog | None = None
         self._notified_complete: set[int] = set()
         self._allow_close = False
         self._row_widgets: dict[int, DownloadRow] = {}
@@ -448,13 +462,15 @@ class DownloadWindow(QMainWindow):
         self._capture_registry = CaptureRegistry()
         self._usage_store = UsageStore()
         self._update_tasks: set[object] = set()
+        self._bridge_coordinator = BridgeCoordinator(self)
+        self._probe_coordinator = ProbeCoordinator(self)
+        self._update_coordinator = UpdateCoordinator(self)
         self._completion_action = str(self.config_manager.get("features.completion_action", "none"))
         self._completion_was_active = False
         self._scheduler_enabled = bool(self.config_manager.get("scheduler.enabled", False))
         self._scheduler_start = str(self.config_manager.get("scheduler.start_time", "01:00"))
         self._scheduler_stop = str(self.config_manager.get("scheduler.stop_time", "06:00"))
         self._scheduler_inside_window = False
-        self._completion_was_active = False
 
         from download_manager.resources import resource_path
 
@@ -492,7 +508,7 @@ class DownloadWindow(QMainWindow):
 
         # Keep overlapping probes alive, but only display the newest response.
         self._probe_worker: _FormatProbeWorker | None = None
-        self._probe_workers: dict[int, _FormatProbeWorker] = {}
+        self._probe_workers: dict[str, _FormatProbeWorker] = {}
         # Strong references that keep every in-flight probe alive until it
         # finishes, so a worker is never garbage-collected mid-request.
         self._active_workers: list[QObject] = []
@@ -507,40 +523,23 @@ class DownloadWindow(QMainWindow):
         self._confirmation_blur_animation: QPropertyAnimation | None = None
 
     def _check_bridge_alive(self) -> None:
-        """Restart the capture bridge if it stopped answering.
-
-        The probe runs on its own thread: it is an HTTP request with a timeout,
-        and the GUI thread must stay free to paint while the app sits in the
-        tray.
-        """
-        if not self._bridge_check_lock.acquire(blocking=False):
-            return
-
-        def check_bridge() -> None:
-            try:
-                self._ensure_bridge()
-            except Exception as exc:
-                logger.warning("Could not check or restart the browser bridge: %s", exc)
-            finally:
-                self._bridge_check_lock.release()
-
-        try:
-            threading.Thread(target=check_bridge, daemon=True).start()
-        except Exception as exc:
-            self._bridge_check_lock.release()
-            logger.warning("Could not start browser bridge watchdog check: %s", exc)
+        """Restart the capture bridge if it stopped answering."""
+        self._bridge_coordinator.check_bridge_alive()
 
     def _ensure_bridge(self) -> None:
-        if bridge_is_running(timeout=BRIDGE_PROBE_TIMEOUT_SECONDS):
-            self._bridge_misses = 0
-            return
-        self._bridge_misses += 1
-        # Back off after the first miss: a machine that is still booting, or a
-        # service that cannot bind at all, must not be respawned every tick.
-        if self._bridge_misses > BRIDGE_RESTART_ATTEMPTS:
-            return
-        logger.info("Capture bridge did not answer; starting it again")
-        start_background_bridge()
+        self._bridge_coordinator.ensure_bridge()
+
+    def _get_dialog_dir(self) -> Path:
+        """Get the dialog requests directory (mirrors capture_inbox.dialog_dir)."""
+        return self._bridge_coordinator.dialog_dir()
+
+    def _on_dialog_request(self, path: str) -> None:
+        """Handle immediate dialog requests from the browser extension."""
+        self._bridge_coordinator.on_dialog_request(path)
+
+    def _show_dialog_request_dialog(self, request: object) -> None:
+        """Show DownloadConfirmationDialog pre-populated with the selected format."""
+        self._bridge_coordinator.show_dialog_request_dialog(request)
 
     def _sync_auto_start(self) -> None:
         """Reconcile the OS auto-start registration with the config file.
@@ -570,39 +569,36 @@ class DownloadWindow(QMainWindow):
         root.setSpacing(scale(10))
 
         # ========================================================================
-        # 1. TOP HEADER BAR — compact application chrome
+        # 1. TOP HEADER BAR — enterprise application chrome
         # ========================================================================
-        self.top_header = QFrame()
-        self.top_header.setObjectName("TopHeaderBar")
-        self.top_header.setFixedHeight(scale(56))
-        header_layout = QHBoxLayout(self.top_header)
-        header_layout.setContentsMargins(scale(16), 0, scale(16), 0)
-        header_layout.setSpacing(scale(16))
+        self.module_bar = QFrame()
+        self.module_bar.setObjectName("moduleBar")
+        self.module_bar.setFixedHeight(scale(60))
+        self.top_header = self.module_bar
+        top_layout = QHBoxLayout(self.module_bar)
+        top_layout.setContentsMargins(scale(18), 0, scale(18), 0)
+        top_layout.setSpacing(scale(12))
 
-        # --- Left: Brand ---
-        brand_layout = QHBoxLayout()
-        brand_layout.setSpacing(scale(10))
-        brand_layout.setContentsMargins(0, 0, 0, 0)
         self.header_icon = QLabel()
         self.header_icon.setObjectName("headerIcon")
         self.header_icon.setPixmap(
             QIcon(icon_path("download-manager")).pixmap(QSize(scale(28), scale(28)))
         )
         self.header_icon.setFixedSize(scale(28), scale(28))
-        brand_layout.addWidget(self.header_icon)
+        top_layout.addWidget(self.header_icon)
 
         self.header_title = QLabel("Aurelia Download Manager")
         self.header_title.setObjectName("brandTitle")
         self.title_label = self.header_title
-        brand_layout.addWidget(self.header_title)
+        top_layout.addWidget(self.header_title)
 
         self.header_version = QLabel(f"v{__version__}")
         self.header_version.setObjectName("brandVersion")
         self.brand_version_label = self.header_version
-        brand_layout.addWidget(self.header_version)
-        header_layout.addLayout(brand_layout)
+        top_layout.addWidget(self.header_version)
+        top_layout.addSpacing(scale(12))
 
-        # --- Center: Module Tabs (Icon above Text, 3uTools Style) ---
+        # --- Center: Module Tabs (Icon above Text) ---
         self.module_tabs = QTabBar()
         self.module_tabs.setObjectName("ModuleTabs")
         self.module_tabs.setExpanding(False)
@@ -637,16 +633,19 @@ class DownloadWindow(QMainWindow):
             self.module_tabs.setTabButton(tab_idx, QTabBar.ButtonPosition.LeftSide, tab_widget)
         self.module_tabs.setCurrentIndex(0)
         self.module_tabs.currentChanged.connect(self._switch_workspace)
-        header_layout.addWidget(self.module_tabs, 1, Qt.AlignmentFlag.AlignHCenter)
-
-        # --- Right: Status Pill + Drop Zone Toggle ---
-        right_layout = QHBoxLayout()
-        right_layout.setSpacing(scale(10))
-        right_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.addWidget(self.module_tabs, 1, Qt.AlignmentFlag.AlignCenter)
 
         self.status_label = QLabel(tr("status.ready"))
         self.status_label.setObjectName("systemStatus")
-        right_layout.addWidget(self.status_label)
+        top_layout.addWidget(self.status_label)
+
+        self.theme_toggle_button = QPushButton(
+            tr("theme.light") if current_theme() == "dark" else tr("theme.dark")
+        )
+        self.theme_toggle_button.setObjectName("themeToggleBtn")
+        self.theme_toggle_button.setToolTip(tr("theme.toggle_tooltip"))
+        self.theme_toggle_button.clicked.connect(self._toggle_theme)
+        top_layout.addWidget(self.theme_toggle_button)
 
         self.drop_zone_button = QPushButton(tr("drop_zone.show"))
         self.drop_zone_button.setObjectName("dropZoneToggle")
@@ -658,8 +657,7 @@ class DownloadWindow(QMainWindow):
         self.drop_zone_button.setIcon(QIcon(icon_path("folder")))
         self.drop_zone_button.setIconSize(QSize(scale(14), scale(14)))
         self.drop_zone_button.clicked.connect(self._toggle_drop_zone)
-        right_layout.addWidget(self.drop_zone_button)
-        header_layout.addLayout(right_layout)
+        top_layout.addWidget(self.drop_zone_button)
 
         # ========================================================================
         # 2. BAR 1 — QUICK URL & DESTINATION CARD
@@ -673,6 +671,7 @@ class DownloadWindow(QMainWindow):
 
         self.url_field = QLineEdit()
         self.url_field.setObjectName("urlField")
+        self.url_field.setAccessibleName(tr("popup.url"))
         self.url_field.setPlaceholderText(tr("input.url_placeholder"))
         self.url_field.setClearButtonEnabled(True)
         self.url_field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -724,11 +723,13 @@ class DownloadWindow(QMainWindow):
         url_layout.addWidget(self.schedule_checkbox)
 
         self.schedule_time_input = QDateTimeEdit(QDateTime.currentDateTime().addSecs(300))
+        self.schedule_time_input.setAccessibleName(tr("checkbox.start_later"))
         self.schedule_time_input.setDisplayFormat("yyyy-MM-dd HH:mm")
         self.schedule_time_input.setVisible(False)
         url_layout.addWidget(self.schedule_time_input)
 
         self.completion_action_combo = QComboBox()
+        self.completion_action_combo.setAccessibleName(tr("completion.action"))
         self.completion_action_combo.setFixedHeight(scale(36))
         self.completion_action_combo.setSizePolicy(
             QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed
@@ -769,16 +770,17 @@ class DownloadWindow(QMainWindow):
         for key, caption_key, initial_value in self._metrics_data:
             group = QFrame(self.overview_bar)
             group.setObjectName("overviewMetric")
+            group.setProperty("metric", key)
             group_layout = QVBoxLayout(group)
             group_layout.setContentsMargins(scale(10), scale(4), scale(10), scale(4))
             group_layout.setSpacing(0)
             caption = QLabel(tr(caption_key), group)
             caption.setObjectName("metricCaption")
-            value = QLabel(initial_value, group)
-            value.setObjectName("metricValue")
+            metric_value = QLabel(initial_value, group)
+            metric_value.setObjectName("metricValue")
             group_layout.addWidget(caption)
-            group_layout.addWidget(value)
-            self.metric_labels[key] = value
+            group_layout.addWidget(metric_value)
+            self.metric_labels[key] = metric_value
             self._metrics_cards.append(group)
         root.addWidget(self.overview_bar)
 
@@ -857,8 +859,8 @@ class DownloadWindow(QMainWindow):
         self.overflow_button.setFixedHeight(scale(32))
         self.overflow_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.overflow_button.setProperty("class", "proButtonSecondary")
-        self.overflow_button.setToolTip(tr("button.import_list"))
-        self.overflow_button.setAccessibleName(tr("button.import_list"))
+        self.overflow_button.setToolTip(tr("button.more_actions"))
+        self.overflow_button.setAccessibleName(tr("button.more_actions"))
 
         self._overflow_menu = QMenu(self)
         self._overflow_menu.addAction(tr("button.import_list"), self.import_urls)
@@ -873,26 +875,6 @@ class DownloadWindow(QMainWindow):
         self.overflow_button.setMenu(self._overflow_menu)
         queue_controls.addWidget(self.overflow_button)
 
-        # Secondary toolbar actions kept as attributes so they can be surfaced by
-        # the overflow menu or the application menus at any window size.
-        self.resume_incomplete_button = QPushButton(tr("button.resume_unfinished"))
-        self.resume_incomplete_button.clicked.connect(self.resume_unfinished_downloads)
-        self.retry_button = QPushButton(tr("button.retry_failed"))
-        self.retry_button.clicked.connect(self.retry_failed)
-        self.clear_button = QPushButton(tr("button.clear_queue"))
-        self.clear_button.clicked.connect(self.clear_queue)
-        self.clear_completed_button = QPushButton(tr("button.clear_completed"))
-        self.clear_completed_button.clicked.connect(self.clear_completed)
-        self.remove_failed_button = QPushButton(tr("button.remove_failed"))
-        self.remove_failed_button.clicked.connect(self.remove_failed)
-        for button in (
-            self.resume_incomplete_button,
-            self.retry_button,
-            self.clear_button,
-            self.clear_completed_button,
-            self.remove_failed_button,
-        ):
-            button.setVisible(False)
 
         action_layout.addLayout(queue_controls)
 
@@ -932,7 +914,8 @@ class DownloadWindow(QMainWindow):
 
         self.search_field = QLineEdit()
         self.search_field.setObjectName("searchField")
-        self.search_field.setPlaceholderText("Search...")
+        self.search_field.setAccessibleName(tr("search.tooltip"))
+        self.search_field.setPlaceholderText(tr("search.placeholder"))
         self.search_field.setClearButtonEnabled(True)
         self.search_field.setToolTip(tr("search.tooltip"))
         self.search_field.setFixedHeight(scale(32))
@@ -1134,70 +1117,75 @@ class DownloadWindow(QMainWindow):
         self.bridge_timer.timeout.connect(self._check_bridge_alive)
         self.bridge_timer.start(BRIDGE_WATCHDOG_INTERVAL_MS)
 
+        # Dialog request watcher (IDM-style 2-step flow)
+        self._dialog_watcher = self._bridge_coordinator.install_dialog_watcher()
+
         # Legacy workspace stack (kept for compatibility)
         self.queue_page = central
         self.converter_widget = MediaConverterWidget(self.manager.output_dir)
         self.converter_widget.conversion_succeeded.connect(self._on_local_conversion_succeeded)
 
-        from download_manager.ui.browser_widget import BrowserWidget
+        self.browser_widget: Any = None
+        self.browser_page: QWidget | None = None
+        self.browser_capture_status: QLabel | None = None
+        self.auto_capture_checkbox: QCheckBox | None = None
+        self.clipboard_monitor_checkbox: QCheckBox | None = None
+        self.browser_guide: QPushButton | None = None
+        try:
+            from download_manager.ui.browser_widget import BrowserWidget
 
-        self.browser_widget = BrowserWidget(self)
-        self.browser_page = self.browser_widget
-        # Backward-compatible aliases used by capture-state refresh / retranslate.
-        self.browser_capture_status = self.browser_widget.capture_status_label
-        self.auto_capture_checkbox = self.browser_widget.auto_capture_checkbox
-        self.clipboard_monitor_checkbox = self.browser_widget.clipboard_monitor_checkbox
-        self.browser_guide = self.browser_widget.guide_button
-        self.browser_widget.auto_capture_toggled.connect(self._set_auto_capture_enabled)
-        self.browser_widget.open_setup_requested.connect(self.open_browser_setup)
-        self.browser_widget.guide_requested.connect(self.open_browser_guide)
-        self.browser_widget.open_settings_requested.connect(self._open_browser_capture_settings)
-        self.browser_widget.set_auto_capture_checked(self._capture_registry.get_capture_state()[0])
+            browser_widget = BrowserWidget(self)
+            self.browser_widget = browser_widget
+            self.browser_page = browser_widget
+            # Backward-compatible aliases used by capture-state refresh / retranslate.
+            self.browser_capture_status = browser_widget.capture_status_label
+            self.auto_capture_checkbox = browser_widget.auto_capture_checkbox
+            self.clipboard_monitor_checkbox = browser_widget.clipboard_monitor_checkbox
+            self.browser_guide = browser_widget.guide_button
+            browser_widget.auto_capture_toggled.connect(self._set_auto_capture_enabled)
+            if hasattr(browser_widget, "clipboard_monitor_toggled"):
+                browser_widget.clipboard_monitor_toggled.connect(self._set_clipboard_monitor)
+            browser_widget.open_setup_requested.connect(self.open_browser_setup)
+            browser_widget.guide_requested.connect(self.open_browser_guide)
+            browser_widget.open_settings_requested.connect(self._open_browser_capture_settings)
+            browser_widget.set_auto_capture_checked(
+                self._capture_registry.get_capture_state()[0]
+            )
+            if hasattr(browser_widget, "set_clipboard_monitor_checked"):
+                browser_widget.set_clipboard_monitor_checked(self._clipboard_monitor_enabled)
+        except ImportError:  # pragma: no cover - optional module
+            pass
 
         self.workspace_stack = QStackedWidget()
         self.workspace_stack.setObjectName("workspaceStack")
         self.workspace_stack.addWidget(self.queue_page)
         self.workspace_stack.addWidget(self.converter_widget)
-        self.workspace_stack.addWidget(self.browser_page)
+        if self.browser_page is not None:
+            self.workspace_stack.addWidget(self.browser_page)
 
-        from download_manager.ui.settings_widget import SettingsWidget
+        self.settings_widget: Any = None
+        try:
+            from download_manager.ui.settings_widget import SettingsWidget
 
-        self.settings_widget = SettingsWidget(self)
-        self.settings_widget.save_requested.connect(self._save_settings)
-        self.workspace_stack.addWidget(self.settings_widget)
+            settings_widget = SettingsWidget(self)
+            self.settings_widget = settings_widget
+            settings_widget.save_requested.connect(self._save_settings)
+            if hasattr(settings_widget, "settings_applied"):
+                settings_widget.settings_applied.connect(self._apply_settings)
+            if hasattr(settings_widget, "open_full_dialog_requested"):
+                settings_widget.open_full_dialog_requested.connect(self.open_settings)
+            self.workspace_stack.addWidget(settings_widget)
+        except ImportError:  # pragma: no cover - optional module
+            pass
 
-        self.light_mode_label = QLabel("AURELIA")
-        self.light_mode_label.setObjectName("lightModeBadge")
-        self.light_mode_label.hide()
-
-        self.top_header.hide()
-        self.module_bar = QFrame()
-        self.module_bar.setObjectName("moduleBar")
-        self.module_bar.setFixedHeight(scale(56))
-        top_layout = QHBoxLayout(self.module_bar)
-        top_layout.setContentsMargins(scale(18), 0, scale(18), 0)
-        top_layout.setSpacing(scale(10))
-        top_layout.addWidget(self.header_icon)
-        top_layout.addWidget(self.header_title)
-        top_layout.addWidget(self.header_version)
-        top_layout.addSpacing(scale(16))
 
         self.downloads_nav_button = QPushButton(tr("navigation.downloads"))
-        self.downloads_nav_button.setObjectName("downloadsNavButton")
-        self.downloads_nav_button.setCheckable(True)
-        self.downloads_nav_button.setChecked(True)
-        self.downloads_nav_button.clicked.connect(lambda: self._switch_workspace(0))
         self.downloads_nav_button.setVisible(False)
+        self.downloads_nav_button.clicked.connect(lambda: self._switch_workspace(0))
 
         self.converter_nav_button = QPushButton(tr("navigation.converter"))
-        self.converter_nav_button.setObjectName("converterNavButton")
-        self.converter_nav_button.setCheckable(True)
-        self.converter_nav_button.clicked.connect(lambda: self._switch_workspace(1))
         self.converter_nav_button.setVisible(False)
-
-        top_layout.addWidget(self.module_tabs, 1, Qt.AlignmentFlag.AlignCenter)
-        top_layout.addWidget(self.status_label)
-        top_layout.addWidget(self.drop_zone_button)
+        self.converter_nav_button.clicked.connect(lambda: self._switch_workspace(1))
 
         workspace = QWidget()
         workspace_layout = QHBoxLayout(workspace)
@@ -1224,13 +1212,9 @@ class DownloadWindow(QMainWindow):
             return
         self.workspace_stack.setCurrentIndex(page)
         self.module_tabs.setCurrentIndex(page)
-        # Update navigation panel buttons for backward compatibility
-        if hasattr(self, "downloads_nav_button"):
-            self.downloads_nav_button.setChecked(page == 0)
-        if hasattr(self, "converter_nav_button"):
-            self.converter_nav_button.setChecked(page == 1)
-        if hasattr(self, "browser_nav_button"):
-            self.browser_nav_button.setChecked(page == 2)
+        browser_nav_button = getattr(self, "browser_nav_button", None)
+        if browser_nav_button is not None:
+            browser_nav_button.setChecked(page == 2)
 
     def _select_navigation_filter(self, filter_key: str) -> None:
         for index in range(self.filter_tabs.count()):
@@ -1241,7 +1225,8 @@ class DownloadWindow(QMainWindow):
             self._switch_workspace(0)
 
     def _update_status_navigation(self) -> None:
-        if not hasattr(self, "status_filter_buttons"):
+        status_filter_buttons = getattr(self, "status_filter_buttons", None)
+        if not status_filter_buttons:
             return
         counts = {
             FILTER_ALL: len(self.queue.items),
@@ -1254,7 +1239,7 @@ class DownloadWindow(QMainWindow):
             FILTER_FAILED: sum(bool(item.error) for item in self.queue.items),
         }
         selected = str(self.filter_tabs.tabData(self.filter_tabs.currentIndex()) or FILTER_ALL)
-        for filter_key, button in self.status_filter_buttons:
+        for filter_key, button in status_filter_buttons:
             label = tr(f"filter.{filter_key}")
             button.setText(
                 "" if self.width() < BP_COMPACT_WIDTH else f"{label}  {counts[filter_key]}"
@@ -1294,13 +1279,11 @@ class DownloadWindow(QMainWindow):
     def _refresh_browser_capture_status(self) -> None:
         enabled, _watermark = self._capture_registry.get_capture_state()
         connected = bridge_is_running(timeout=0.1)
-        if hasattr(self, "browser_widget"):
-            state = tr("browser.capture_enabled") if enabled else tr("browser.capture_disabled")
-            service = tr("status.ready") if connected else tr("status.error")
+        state = tr("browser.capture_enabled") if enabled else tr("browser.capture_disabled")
+        service = tr("status.ready") if connected else tr("status.error")
+        if self.browser_widget is not None:
             self.browser_widget.set_capture_status(f"{state} · {service}", connected)
-        else:  # pragma: no cover - defensive
-            state = tr("browser.capture_enabled") if enabled else tr("browser.capture_disabled")
-            service = tr("status.ready") if connected else tr("status.error")
+        elif self.browser_capture_status is not None:  # pragma: no cover - defensive
             self.browser_capture_status.setText(f"{state} · {service}")
 
     def _select_navigation_category(self, category: str) -> None:
@@ -1313,14 +1296,15 @@ class DownloadWindow(QMainWindow):
     def _save_settings(self) -> None:
         """Persist the rich Settings page values (best-effort, non-fatal)."""
         try:
-            self.settings().setValue("settings.saved_at", QDateTime.currentDateTime())
-            self.settings().sync()
+            self.settings.setValue("settings.saved_at", QDateTime.currentDateTime())
+            self.settings.sync()
         except Exception:  # pragma: no cover - defensive
             logger.debug("Saving settings failed", exc_info=True)
         self.status_label.setText("Settings saved")
 
     def _update_category_navigation(self) -> None:
-        if not hasattr(self, "category_nav_buttons"):
+        category_nav_buttons = getattr(self, "category_nav_buttons", None)
+        if not category_nav_buttons:
             return
         counts = {
             category: (
@@ -1328,10 +1312,10 @@ class DownloadWindow(QMainWindow):
                 if not category
                 else sum(item.category == category for item in self.queue.items)
             )
-            for category, _button in self.category_nav_buttons
+            for category, _button in category_nav_buttons
         }
         selected = str(self.category_combo.currentData() or "")
-        for category, button in self.category_nav_buttons:
+        for category, button in category_nav_buttons:
             label = tr(dict(CATEGORY_OPTIONS)[category])
             button.setText(
                 "" if self.width() < BP_COMPACT_WIDTH else f"{label}  {counts[category]}"
@@ -1375,7 +1359,7 @@ class DownloadWindow(QMainWindow):
         )
         self._theme_action = QAction(tr("theme.light_mode"), self)
         self._theme_action.setCheckable(True)
-        self._theme_action.setChecked(True)
+        self._theme_action.setChecked(current_theme() == "light")
         self._theme_action.setToolTip(tr("theme.toggle_tooltip"))
         self._theme_action.setShortcut(QKeySequence("Ctrl+Shift+T"))
         self._theme_action.toggled.connect(self._set_light_mode)
@@ -1501,7 +1485,9 @@ class DownloadWindow(QMainWindow):
         if not show_overview:
             self.overview_bar.setFixedHeight(scale(52))
         self.module_bar.setVisible(not very_short)
-        self.module_bar.setFixedHeight(scale(44 if very_short else 56))
+        self.module_bar.setFixedHeight(scale(44 if very_short else 60))
+        if hasattr(self, "theme_toggle_button"):
+            self.theme_toggle_button.setVisible(width >= BP_ICON_ONLY)
         self.url_card.setFixedHeight(scale(40 if very_short else 50))
         self.action_card.setFixedHeight(scale(40 if very_short else 48))
 
@@ -1711,7 +1697,7 @@ class DownloadWindow(QMainWindow):
             )
 
         # Clipboard monitor checkbox (now on browser page)
-        if hasattr(self, "clipboard_monitor_checkbox"):
+        if self.clipboard_monitor_checkbox is not None:
             self.clipboard_monitor_checkbox.setVisible(
                 width >= BP_CLIPBOARD and height >= BP_CLIPBOARD_HEIGHT
             )
@@ -1880,9 +1866,10 @@ class DownloadWindow(QMainWindow):
                 if label is not None:
                     label.setText(value)
 
-        if hasattr(self, "telemetry_labels"):
-            self.telemetry_labels["speed"].setText(format_speed(throughput))
-            self.telemetry_labels["active"].setText(str(active))
+        telemetry_labels = getattr(self, "telemetry_labels", None)
+        if telemetry_labels is not None:
+            telemetry_labels["speed"].setText(format_speed_full(throughput))
+            telemetry_labels["active"].setText(str(active))
 
         self._update_category_navigation()
         self._update_status_navigation()
@@ -1939,7 +1926,7 @@ class DownloadWindow(QMainWindow):
         """
         popup = self._download_popup
         if popup is None:
-            popup = DownloadPopup(self)
+            popup = DownloadDialog(self)
             popup.start_requested.connect(self._start_popup_item)
             popup.pause_requested.connect(self._pause_popup_item)
             popup.resume_requested.connect(self._resume_popup_item)
@@ -1985,8 +1972,8 @@ class DownloadWindow(QMainWindow):
             self._drop_zone = FloatingDropZone(self)
             self._drop_zone.url_dropped.connect(self._on_drop_zone_url)
             self._drop_zone.position_changed.connect(self._save_drop_zone_position)
-        x = int(self.database.get_setting("drop_zone_x", -1))
-        y = int(self.database.get_setting("drop_zone_y", -1))
+        x = int(cast(int, self.database.get_setting("drop_zone_x", -1)))
+        y = int(cast(int, self.database.get_setting("drop_zone_y", -1)))
         if x >= 0 and y >= 0:
             self._drop_zone.move(x, y)
         else:
@@ -2035,11 +2022,11 @@ class DownloadWindow(QMainWindow):
         if not interrupted:
             return
 
-        banner = getattr(self, "_interrupted_banner", None)
+        banner: Any = getattr(self, "_interrupted_banner", None)
         if banner is None:
-            banner = QFrame()
-            banner.setObjectName("interruptedDownloadBanner")
-            layout = QHBoxLayout(banner)
+            new_banner: Any = QFrame()
+            new_banner.setObjectName("interruptedDownloadBanner")
+            layout = QHBoxLayout(new_banner)
             layout.setContentsMargins(scale(12), scale(8), scale(12), scale(8))
             label = QLabel()
             label.setWordWrap(True)
@@ -2050,11 +2037,12 @@ class DownloadWindow(QMainWindow):
             layout.addWidget(label, 1)
             layout.addWidget(resume_button)
             layout.addWidget(dismiss_button)
-            banner._label = label
-            banner._resume_button = resume_button
-            banner._dismiss_button = dismiss_button
-            self._interrupted_banner = banner
-            self._root_layout.insertWidget(1, banner)
+            new_banner._label = label
+            new_banner._resume_button = resume_button
+            new_banner._dismiss_button = dismiss_button
+            self._interrupted_banner = new_banner
+            self._root_layout.insertWidget(1, new_banner)
+            banner = new_banner
 
         banner._label.setText(tr("interrupted.message", count=len(interrupted)))
         banner.show()
@@ -2078,7 +2066,7 @@ class DownloadWindow(QMainWindow):
             url = str(record.get("url") or "")
             filename = str(record.get("filename") or "")
             file_path = str(record.get("file_path") or "")
-            file_size = int(record.get("file_size") or 0)
+            file_size = int(cast(int | None, record.get("file_size")) or 0)
             if url:
                 self.database.record_download(url, filename, file_path, file_size, "active")
         if hasattr(self, "_interrupted_banner"):
@@ -2123,19 +2111,16 @@ class DownloadWindow(QMainWindow):
         popup.refresh()
 
     def _drain_one(self, status: DownloadStatus) -> None:
-        """Run a single item in the background.
-
-        The panel's Start is an explicit request, so it runs only the item that
-        was clicked and ignores the auto-start bookkeeping entirely.
-        """
+        """Run one explicit Start request without starting unrelated queued items."""
+        self.queue.resume_item(status)
+        self._forced_ready_status_ids.add(id(status))
         if self._runner_thread is not None and self._runner_thread.is_alive():
-            # A batch is already in flight. It will not pick this item up, so the
-            # panel is told the truth rather than appearing to have done nothing.
-            if self._download_popup is not None:
-                self._download_popup.show_message(tr("popup.busy"))
             return
+        forced_status_id = id(status)
         self._runner_thread = threading.Thread(
-            target=self.queue.start_item, args=(self.manager, status), daemon=True
+            target=self._run_queue,
+            args=(True, forced_status_id),
+            daemon=True,
         )
         self._runner_thread.start()
 
@@ -2358,51 +2343,9 @@ class DownloadWindow(QMainWindow):
         scheduled_at: float,
         entries: list[dict[str, object]] | None = None,
     ) -> None:
-        dialog = PlaylistDialog(url, self, entries=entries)
-        if dialog.exec() != dialog.DialogCode.Accepted:
-            return
-        quality = dialog.selected_quality()
-        playlist_title = sanitize_filename(dialog.playlist_title())
-        is_audio = str(quality).startswith("mp3")
-        convert_profile = "mp3" if is_audio else ""
-        if not is_audio:
-            convert_quality = ""
-        elif str(quality) == "mp3_320":
-            convert_quality = "320k"
-        else:
-            convert_quality = "192k"
-        media_format = ""
-        if quality == "1080p":
-            media_format = "bv*[height<=1080]+ba/b"
-        elif quality == "720p":
-            media_format = "bv*[height<=720]+ba/b"
-        elif quality == "480p":
-            media_format = "bv*[height<=480]+ba/b"
-        category = "Music" if convert_profile else "Video"
-        for entry in dialog.selected_entries():
-            entry_url = str(entry.get("webpage_url") or entry.get("url") or "")
-            if not entry_url:
-                continue
-            if not urlsplit(entry_url).scheme and DownloadManager._is_youtube_url(url):
-                video_id = str(entry.get("id") or entry_url)
-                entry_url = f"https://www.youtube.com/watch?{urlencode({'v': video_id})}"
-            entry_title = sanitize_filename(str(entry.get("title") or "Video"))
-            destination = str(
-                Path(self.manager.output_dir)
-                / "Aurelia Download Manager"
-                / category
-                / playlist_title
-                / f"{entry_title}{'.mp3' if convert_profile else ''}"
-            )
-            self._queue_url(
-                entry_url,
-                scheduled_at,
-                media_format,
-                convert_profile,
-                convert_quality,
-                destination=destination,
-                category=category,
-            )
+        self._probe_coordinator.open_playlist_selection(
+            url, scheduled_at, entries, playlist_dialog_cls=PlaylistDialog
+        )
 
     def _notify_completions_in_background(self) -> None:
         """Notify through the tray when a queue item newly completes."""
@@ -2460,87 +2403,11 @@ class DownloadWindow(QMainWindow):
         self._check_completion_action()
 
     def _collect_browser_captures(self) -> None:
-        """Take over any capture the browser handed over, and show the panel.
-
-        The bridge is a separate process so capture survives the window closing.
-        While the window *is* open it owns the queue instead, and this is where a
-        link the browser sent becomes an item the user can see, pause and cancel.
-        """
-        touch_heartbeat()
-        try:
-            captures = drain_captures()
-        except OSError:
-            return
-        if not captures:
-            return
-        latest: DownloadStatus | None = None
-        for capture in captures:
-            try:
-                capture_url = validate_url(capture.url)
-            except ValueError as exc:
-                self.status_label.setText(str(exc))
-                continue
-            if capture.browser_download_id or capture.start_time or capture.state:
-                claimed, _fingerprint = self._capture_registry.claim_event(
-                    capture_url,
-                    browser_download_id=capture.browser_download_id,
-                    start_time=capture.start_time,
-                    state=capture.state,
-                )
-                if not claimed:
-                    continue
-            proceed, duplicate_destination, allow_duplicate = self._duplicate_preflight(
-                capture_url,
-                filename_from_url(capture_url),
-                0,
-                "Music" if capture.convert_profile == "mp3" else category_for_url(capture_url),
-            )
-            if not proceed:
-                continue
-            if (
-                self.queue.duplicate_detection
-                and not allow_duplicate
-                and self.queue.has_url(
-                    capture_url,
-                    media_format=capture.media_format,
-                    convert_profile=capture.convert_profile,
-                    convert_quality=capture.convert_quality,
-                )
-            ):
-                continue
-            if (
-                self.queue.duplicate_detection
-                and not allow_duplicate
-                and self.queue.has_existing_file(capture_url, self.manager.output_dir)
-            ):
-                continue
-            try:
-                status = self.queue.add_url(
-                    capture_url,
-                    destination=duplicate_destination,
-                    media_format=capture.media_format,
-                    convert_profile=capture.convert_profile,
-                    convert_quality=capture.convert_quality,
-                    auto_start=self._auto_start_downloads(),
-                    metadata=(
-                        {"request_headers": capture.request_headers}
-                        if capture.request_headers
-                        else {}
-                    ),
-                    allow_duplicate=allow_duplicate,
-                )
-            except ValueError as exc:
-                self.status_label.setText(str(exc))
-                continue
-            latest = status
-        if latest is None:
-            return
-        self.status_label.setText(tr("status.url_queued"))
-        self._render_queue()
-        # The panel follows the most recent capture, which is the one the user
-        # just clicked in the browser.
-        self._show_download_popup(latest)
-        self._start_auto_items()
+        """Take over any capture the browser handed over, and show the panel."""
+        self._bridge_coordinator.collect_browser_captures(
+            touch_heartbeat_fn=touch_heartbeat,
+            drain_captures_fn=cast(Callable[[], list[object]], drain_captures),
+        )
 
     def _on_queue_selected(self) -> None:
         row = self.queue_list.currentRow()
@@ -2652,6 +2519,7 @@ class DownloadWindow(QMainWindow):
 
     def _resume_single(self, status: DownloadStatus) -> None:
         self.queue.resume_item(status)
+        self.start_queue(include_scheduled=True)
         self._render_queue()
 
     def _remove_single(self, status: DownloadStatus) -> None:
@@ -2670,51 +2538,13 @@ class DownloadWindow(QMainWindow):
     def _set_clipboard_monitor(self, enabled: bool) -> None:
         self._clipboard_monitor_enabled = bool(enabled)
         self.settings.setValue("downloads/monitor_clipboard", self._clipboard_monitor_enabled)
+        if self.browser_widget is not None and hasattr(
+            self.browser_widget, "set_clipboard_monitor_checked"
+        ):
+            self.browser_widget.set_clipboard_monitor_checked(self._clipboard_monitor_enabled)
 
     def _on_clipboard_changed(self) -> None:
-        if not self._clipboard_monitor_enabled:
-            return
-        clipboard = QApplication.clipboard()
-        text = clipboard.text()
-        if not text or len(text) > 64 * 1024:
-            return
-
-        scheduled_at = self._scheduled_start_time()
-        auto_start = self._auto_start_downloads()
-        queued = 0
-        seen: set[str] = set()
-        for line in text.splitlines():
-            candidate = line.strip()
-            if not candidate or len(candidate) > 8192 or candidate in seen:
-                continue
-            try:
-                validate_url(candidate)
-            except ValueError:
-                continue
-            seen.add(candidate)
-            if self.queue.duplicate_detection and self.queue.has_url(
-                candidate,
-                media_format="",
-                convert_profile="",
-                convert_quality="",
-            ):
-                continue
-            if self.queue.duplicate_detection and self.queue.has_existing_file(
-                candidate, self.manager.output_dir
-            ):
-                continue
-            try:
-                self.queue.add_url(candidate, scheduled_at=scheduled_at, auto_start=auto_start)
-            except ValueError:
-                continue
-            queued += 1
-            if queued >= 50:
-                break
-
-        if queued:
-            self.status_bar.showMessage(f"QUEUED {queued} CLIPBOARD URL(S)")
-            self._render_queue()
-            self._start_auto_items()
+        self._bridge_coordinator.on_clipboard_changed()
 
     def _scheduled_start_time(self) -> float:
         if (
@@ -2930,36 +2760,12 @@ class DownloadWindow(QMainWindow):
 
     def _probe_then_confirm(self, url: str, scheduled_at: float) -> None:
         """Probe a regular file URL asynchronously, then request confirmation."""
-        if self._metadata_worker is not None:
-            self.status_label.setText(tr("confirmation.probing"))
-            return
-        self._pending_confirmation = {
-            "url": url,
-            "scheduled_at": scheduled_at,
-            "media_format": "",
-            "convert_profile": "",
-            "convert_quality": "",
-        }
-        worker = _DownloadMetadataWorker(self.manager, url)
-        self._metadata_worker = worker
-        self._active_workers.append(worker)
-        worker.finished.connect(lambda w=worker: self._discard_active_worker(w))
-        worker.probed.connect(self._on_download_metadata_probed)
-        worker.failed.connect(self._on_download_metadata_probe_failed)
-        worker.finished.connect(self._clear_download_metadata_worker)
-        self.status_label.setText(tr("confirmation.probing"))
-        self.metadata_probe_indicator.show()
-        worker.start()
+        self._probe_coordinator.probe_then_confirm(
+            url, scheduled_at, metadata_worker_cls=_DownloadMetadataWorker
+        )
 
     def _fallback_download_metadata(self, url: str, probe_error: str = "") -> dict[str, object]:
-        return {
-            "filename": filename_from_url(url),
-            "size": 0,
-            "content_type": "application/octet-stream",
-            "resume_supported": None,
-            "source_domain": urlsplit(url).hostname or "",
-            "probe_error": probe_error,
-        }
+        return self._probe_coordinator.fallback_download_metadata(url, probe_error)
 
     def _on_download_metadata_probed(self, metadata: dict) -> None:
         assets = metadata.get("assets")
@@ -2970,8 +2776,10 @@ class DownloadWindow(QMainWindow):
 
     def _open_page_grabber(self, metadata: dict, assets: list) -> None:
         """Let the user pick which of several page assets to download."""
+        from download_manager.ui.page_grabber_dialog import PageGrabberDialog
+
         pending = self._pending_confirmation or {}
-        scheduled_at = float(pending.get("scheduled_at", 0.0))
+        scheduled_at = float(cast(float, pending.get("scheduled_at", 0.0)))
         page_title = str(metadata.get("source_domain") or "this page")
         dialog = PageGrabberDialog(assets, self, page_title=page_title)
         self._pending_confirmation = None
@@ -3023,7 +2831,7 @@ class DownloadWindow(QMainWindow):
             return
         self._show_download_confirmation(
             str(pending["url"]),
-            float(pending["scheduled_at"]),
+            float(cast(float, pending["scheduled_at"])),
             metadata,
             str(pending["media_format"]),
             str(pending["convert_profile"]),
@@ -3039,147 +2847,22 @@ class DownloadWindow(QMainWindow):
         convert_profile: str,
         convert_quality: str,
     ) -> None:
-        filename = sanitize_filename(str(metadata.get("filename") or filename_from_url(url)))
-        category = str(metadata.get("category") or category_for_url(filename))
-        show_audio_quality = convert_profile == "mp3" or category in {"Audio", "Music"}
-        if show_audio_quality:
-            category = "Music"
-            filename = sanitize_filename(f"{Path(filename).stem}.mp3")
-            convert_profile = "mp3"
-            if convert_quality not in {"128k", "192k", "320k"}:
-                convert_quality = "192k"
-        extension = Path(filename).suffix.lower()
-        remembered_paths = self.config_manager.get("download.remembered_paths", {})
-        remembered_directory = (
-            remembered_paths.get(extension) if isinstance(remembered_paths, dict) else None
-        )
-        directory = Path(str(remembered_directory)).expanduser() if remembered_directory else None
-        if directory is None or not directory.is_dir():
-            directory = Path(self.manager.output_dir)
-        metadata_size = metadata.get("size")
-        total_size = int(metadata_size) if isinstance(metadata_size, int | float) else 0
-        allow_duplicate = False
-        proceed, renamed_destination, allow_duplicate = self._duplicate_preflight(
+        self._probe_coordinator.show_download_confirmation(
             url,
-            filename,
-            total_size,
-            category,
-        )
-        if not proceed:
-            return
-        if allow_duplicate:
-            renamed_path = Path(renamed_destination)
-            filename = renamed_path.name
-            directory = renamed_path.parent
-        dialog = DownloadConfirmationDialog(
-            url=url,
-            filename=filename,
-            total_size=total_size,
-            content_type=str(metadata.get("content_type") or "application/octet-stream"),
-            resume_supported=metadata.get("resume_supported")
-            if isinstance(metadata.get("resume_supported"), bool)
-            else None,
-            directory=directory,
-            category=category,
-            category_options=CATEGORY_OPTIONS[1:],
-            probe_error=str(metadata.get("probe_error") or ""),
-            size_is_approximate=bool(metadata.get("size_is_approximate")),
-            show_audio_quality=show_audio_quality,
-            audio_quality=convert_quality or "192k",
-            category_destination=remembered_directory is None and not allow_duplicate,
-            parent=self,
-        )
-
-        central = self.centralWidget()
-        if central is not None:
-            effect = QGraphicsBlurEffect()
-            effect.setBlurRadius(0)
-            self._confirmation_blur_effect = effect
-            central.setGraphicsEffect(effect)
-            self._confirmation_blur_animation = QPropertyAnimation(effect, b"blurRadius", self)
-            self._confirmation_blur_animation.setDuration(160)
-            self._confirmation_blur_animation.setStartValue(0.0)
-            self._confirmation_blur_animation.setEndValue(float(scale(7)))
-            self._confirmation_blur_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-            self._confirmation_blur_animation.start()
-        try:
-            accepted = dialog.exec() == DownloadConfirmationDialog.DialogCode.Accepted
-        finally:
-            if self._confirmation_blur_animation is not None:
-                self._confirmation_blur_animation.stop()
-                self._confirmation_blur_animation = None
-            if central is not None:
-                central.setGraphicsEffect(None)
-            self._confirmation_blur_effect = None
-        if not accepted:
-            return
-
-        selected_extension = Path(dialog.filename).suffix.lower() or extension
-        if dialog.remember_path and selected_extension:
-            paths = self.config_manager.get("download.remembered_paths", {})
-            remembered = dict(paths) if isinstance(paths, dict) else {}
-            remembered[selected_extension] = str(
-                Path(dialog.directory_edit.text()).expanduser().resolve()
-            )
-            self.config_manager.set("download.remembered_paths", remembered)
-            try:
-                self.config_manager.save()
-            except OSError as exc:
-                logger.warning("Could not save remembered download location: %s", exc)
-
-        start_now = dialog.action == "now"
-        selected_schedule = 0.0 if start_now else scheduled_at
-        confirmed_metadata = dict(metadata)
-        confirmed_metadata["filename"] = dialog.filename
-        if dialog.category == "Music":
-            convert_profile = "mp3"
-            convert_quality = dialog.audio_quality
-        if (
-            Path(dialog.directory_edit.text()).expanduser().resolve()
-            == Path(self.manager.output_dir).expanduser().resolve()
-        ):
-            queue_destination = str(
-                category_directory(dialog.directory_edit.text(), dialog.category)
-            )
-        else:
-            queue_destination = dialog.destination
-        self._queue_url(
-            url,
-            selected_schedule,
+            scheduled_at,
+            metadata,
             media_format,
             convert_profile,
             convert_quality,
-            destination=queue_destination,
-            category=dialog.category,
-            auto_start=start_now,
-            metadata=confirmed_metadata,
-            duplicate_checked=True,
-            allow_duplicate=allow_duplicate,
+            confirmation_dialog_cls=DownloadConfirmationDialog,
+            category_options=CATEGORY_OPTIONS[1:],
         )
 
     def _probe_then_queue(self, url: str, scheduled_at: float) -> None:
         """Probe *url* for renditions, then ask which one to fetch."""
-        self._probe_request_id = time.time_ns()
-        request_id = self._probe_request_id
-        worker = _FormatProbeWorker(self.manager, url, request_id)
-        self._probe_workers[request_id] = worker
-        self._active_workers.append(worker)
-        worker.finished.connect(lambda w=worker: self._discard_active_worker(w))
-        self._probe_worker = worker
-        self._probe_url = url
-        self._probe_scheduled_at = scheduled_at
-        self._probe_dismissed = False
-
-        self._close_probing_dialog()
-        self._probing_dialog = FormatProbingDialog(self)
-        self._probing_dialog.cancelled.connect(self._on_probe_dismissed)
-        self._probing_dialog.show()
-        self.status_label.setText(tr("format.probing"))
-
-        worker.probed.connect(self._on_formats_probed)
-        worker.failed.connect(self._on_formats_failed)
-        worker.finished.connect(self._clear_probing_ui)
-        worker.start()
+        self._probe_coordinator.probe_then_queue(
+            url, scheduled_at, probe_worker_cls=_FormatProbeWorker
+        )
 
     def _on_probe_dismissed(self) -> None:
         """User pressed Cancel on the spinner; still download, just skip the picker."""
@@ -3197,105 +2880,30 @@ class DownloadWindow(QMainWindow):
         if not isinstance(worker, _FormatProbeWorker):
             return
         self._probe_workers.pop(worker.request_id, None)
-        if worker.request_id == self._probe_request_id:
+        if str(worker.request_id) == str(self._probe_request_id):
             self._probe_worker = None
             self._close_probing_dialog()
 
     def _media_download_metadata(
         self,
         url: str,
-        result: dict,
+        result: dict[str, object],
         formats: list[dict[str, object]],
         selector: str,
         convert_profile: str,
     ) -> dict[str, object]:
-        choice = next(
-            (entry for entry in formats if str(entry.get("selector") or "") == selector), None
+        return self._probe_coordinator.media_download_metadata(
+            url, result, formats, selector, convert_profile
         )
-        if choice is None:
-            choice = next(
-                (
-                    entry
-                    for entry in formats
-                    if bool(entry.get("compatible")) and bool(entry.get("has_video"))
-                ),
-                formats[0] if formats else {},
-            )
-        extension = str(choice.get("ext") or "mp4")
-        title = str(result.get("title") or Path(filename_from_url(url)).stem)
-        filename = sanitize_filename(f"{Path(title).stem}.{extension}")
-        size = choice.get("filesize")
-        content_type = (
-            "audio/mpeg"
-            if extension == "mp3"
-            else f"video/{extension}"
-            if bool(choice.get("has_video"))
-            else f"audio/{extension}"
+
+    def _on_formats_probed(self, url: str, request_id: str | int, result: dict[str, object]) -> None:
+        self._probe_coordinator.on_formats_probed(
+            url, request_id, result, picker_dialog_cls=FormatPickerDialog
         )
-        return {
-            "filename": filename,
-            "size": int(size) if isinstance(size, (int, float)) else 0,
-            "size_is_approximate": bool(choice.get("size_is_approximate")),
-            "content_type": content_type,
-            "resume_supported": None,
-            "source_domain": urlsplit(url).hostname or "",
-            "probe_error": "",
-        }
 
-    def _on_formats_probed(self, url: str, request_id: int, result: dict) -> None:
-        if request_id != self._probe_request_id or url != self._probe_url:
-            return
-        formats = list(result.get("formats") or [])  # type: ignore[arg-type]
-        title = str(result.get("title") or tr("format.title"))
-
-        if self._probe_dismissed:
-            metadata = self._media_download_metadata(url, result, formats, "", "")
-            self._show_download_confirmation(url, self._probe_scheduled_at, metadata, "", "", "")
-            return
-        if not formats:
-            metadata = self._media_download_metadata(url, result, formats, "", "")
-            self._show_download_confirmation(url, self._probe_scheduled_at, metadata, "", "", "")
-            return
-
-        has_video = any(
-            bool(choice.get("has_video")) for choice in formats if isinstance(choice, dict)
-        )
-        dialog = FormatPickerDialog(title, formats, self, has_video=has_video)
-        if dialog.exec() == FormatPickerDialog.DialogCode.Accepted:
-            media_format = dialog.selected_selector()
-            convert_profile = dialog.selected_target()
-            convert_quality = dialog.selected_quality()
-            metadata = self._media_download_metadata(
-                url, result, formats, media_format, convert_profile
-            )
-            self._show_download_confirmation(
-                url,
-                self._probe_scheduled_at,
-                metadata,
-                media_format,
-                convert_profile,
-                convert_quality,
-            )
-        else:
-            # Cancelling means "not now", so nothing is queued.
-            self.status_label.setText(tr("format.cancelled"))
-
-    def _on_formats_failed(self, url: str, request_id: int, error: str) -> None:
-        """Probing failed. Fall back to the default rendition rather than
-        refusing the download: the link may still work."""
-        if request_id != self._probe_request_id or url != self._probe_url:
-            return
-        if self._probe_dismissed:
-            metadata = self._fallback_download_metadata(url, error)
-            metadata["filename"] = sanitize_filename(f"{Path(filename_from_url(url)).stem}.mp4")
-            metadata["content_type"] = "video/mp4"
-            self._show_download_confirmation(url, self._probe_scheduled_at, metadata, "", "", "")
-            return
-        self.status_label.setText(tr("format.probe_failed", error=error))
-        metadata = self._fallback_download_metadata(url, error)
-        metadata["filename"] = sanitize_filename(f"{Path(filename_from_url(url)).stem}.mp4")
-        metadata["content_type"] = "video/mp4"
-        self._show_download_confirmation(url, self._probe_scheduled_at, metadata, "", "", "")
+    def _on_formats_failed(self, url: str, request_id: str | int, error: str) -> None:
+        """Probing failed. Fall back to the default rendition."""
+        self._probe_coordinator.on_formats_failed(url, request_id, error)
 
     def choose_destination(self) -> None:
         selected = QFileDialog.getExistingDirectory(
@@ -3552,9 +3160,7 @@ class DownloadWindow(QMainWindow):
                     if profile is not None:
                         convert_menu.addAction(
                             ConvertDialog.profile_label_for(profile),
-                            lambda _checked=False, item=status, key=profile_key: (
-                                self._start_context_conversion(item, key)
-                            ),
+                            functools.partial(self._start_context_conversion, status, profile_key),
                         )
             menu.addSeparator()
         elif status.is_running:
@@ -3676,7 +3282,11 @@ class DownloadWindow(QMainWindow):
             self.status_label.setText(tr("status.queue_empty"))
             return
         if self._runner_thread is not None and self._runner_thread.is_alive():
-            self.status_label.setText(tr("status.queue_running"))
+            # Runner is already active; new ready items will be picked up on the next loop iteration
+            self.status_label.setText(tr("status.engine_active"))
+            self.status_label.setProperty("state", "processing")
+            self.status_label.style().unpolish(self.status_label)
+            self.status_label.style().polish(self.status_label)
             return
         self.status_label.setText(tr("status.engine_active"))
         self.status_label.setProperty("state", "processing")
@@ -3687,9 +3297,77 @@ class DownloadWindow(QMainWindow):
         )
         self._runner_thread.start()
 
-    def _run_queue(self, include_scheduled: bool = False) -> None:
-        self.queue.start_all(self.manager, include_scheduled=include_scheduled)
-        self._drain_auto_start()
+    def _run_queue(
+        self,
+        include_scheduled: bool = False,
+        forced_status_id: int | None = None,
+    ) -> None:
+        """Run queued items continuously, accepting new items as they arrive."""
+        from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED, Future
+
+        concurrent_limit = getattr(self.manager, "max_concurrent_downloads", 16)
+        executor = ThreadPoolExecutor(max_workers=concurrent_limit, thread_name_prefix="AureliaDL")
+        try:
+            running_futures: dict[Future, DownloadStatus] = {}
+
+            def run_single(item: DownloadStatus) -> str:
+                return self.queue._execute_single(self.manager, item, self.manager.output_dir)
+
+            def submit_item(item: DownloadStatus) -> None:
+                item.is_running = True
+                item.is_paused = False
+                future = executor.submit(run_single, item)
+                running_futures[future] = item
+
+            while not self._shutting_down:
+                # Submit new ready items up to concurrency limit. A forced item
+                # keeps popup Start item-specific even while the normal runner is busy.
+                all_ready = self.queue.ready_items(include_scheduled=include_scheduled)
+                active_forced_status_id = forced_status_id
+                if active_forced_status_id is None and self._forced_ready_status_ids:
+                    active_forced_status_id = next(iter(self._forced_ready_status_ids))
+                if active_forced_status_id is not None:
+                    ready = [
+                        item for item in all_ready
+                        if id(item) == active_forced_status_id
+                    ]
+                else:
+                    ready = all_ready
+                for item in ready:
+                    if len(running_futures) >= concurrent_limit:
+                        break
+                    submit_item(item)
+                    if forced_status_id is None:
+                        self._forced_ready_status_ids.discard(id(item))
+
+                if not running_futures:
+                    # Nothing running, nothing ready - wait a bit for new items
+                    time.sleep(0.5)
+                    continue
+
+                # Wait for at least one download to complete
+                done, _ = wait(running_futures.keys(), timeout=0.5, return_when=FIRST_COMPLETED)
+                for future in done:
+                    item = running_futures.pop(future)
+                    try:
+                        future.result()
+                    except Exception as exc:
+                        logger.error("Download failed for %s: %s", item.url, exc)
+                        item.error = str(exc)
+                        item.is_complete = False
+                        item.is_running = False
+                    self.queue.save_to_file(self.queue.storage_path)
+                    if forced_status_id is not None and id(item) == forced_status_id:
+                        return
+
+        finally:
+            executor.shutdown(wait=True)
+            for item in self.queue.items:
+                if item.is_running and not item.is_complete:
+                    item.is_running = False
+            self.queue.save_to_file(self.queue.storage_path)
+        if forced_status_id is None:
+            self._drain_auto_start()
 
     def _auto_start_downloads(self) -> bool:
         """Whether a newly queued URL should begin without pressing Start."""
@@ -3734,6 +3412,36 @@ class DownloadWindow(QMainWindow):
         if dialog.exec() == dialog.DialogCode.Accepted:
             self._apply_settings()
 
+    def _apply_theme_mode(self, theme_mode: Mode, *, persist: bool = False) -> str:
+        resolved = set_theme(theme_mode)
+        self.setStyleSheet(build_stylesheet())
+        self.converter_widget.apply_theme()
+        if hasattr(self, "details_panel") and hasattr(self.details_panel, "refresh_theme"):
+            self.details_panel.refresh_theme()
+        if self.settings_widget is not None and hasattr(self.settings_widget, "sync_from_config"):
+            self.settings_widget.sync_from_config()
+        if self._drop_zone is not None:
+            self._drop_zone.apply_theme(resolved)
+        self._refresh_telemetry_icons()
+        if hasattr(self, "theme_toggle_button"):
+            self.theme_toggle_button.setText(
+                tr("theme.light") if resolved == "dark" else tr("theme.dark")
+            )
+        was_blocked = self._theme_action.blockSignals(True)
+        self._theme_action.setChecked(resolved == "light")
+        self._theme_action.blockSignals(was_blocked)
+        if persist:
+            appearance = self.config_manager.get_section("appearance")
+            appearance["theme"] = resolved
+            self.config_manager.update_section("appearance", appearance)
+            self.config_manager.save()
+        self.settings.setValue("appearance/theme", resolved)
+        return resolved
+
+    def _toggle_theme(self) -> None:
+        next_mode: Mode = "light" if current_theme() == "dark" else "dark"
+        self._apply_theme_mode(next_mode, persist=True)
+
     def _apply_settings(self) -> None:
         config = self.config_manager.config
         configured_directory = config.get("download", {}).get("output_directory", "~/Downloads")
@@ -3744,20 +3452,19 @@ class DownloadWindow(QMainWindow):
         )
         self.manager.output_dir = str(ensure_download_directory(output_directory).resolve())
         download_config = config.get("download", {})
+        network_config = config.get("network", {})
         self.manager.workers = min(32, max(1, int(download_config.get("workers", 16))))
+        self.manager.max_concurrent_downloads = max(
+            1,
+            int(network_config.get("max_concurrent_downloads", 1024)),
+        )
         self.manager.chunk_size = max(64 * 1024, int(download_config.get("chunk_size", 262144)))
         self.destination_label.setText(Path(self.manager.output_dir).name)
         self.destination_label.setToolTip(self.manager.output_dir)
 
-        theme = "light"
-        resolved_theme = set_theme(theme)
-        self.settings.setValue("appearance/theme", theme)
-        self.setStyleSheet(build_stylesheet())
-        self.converter_widget.apply_theme()
-        self._refresh_telemetry_icons()
-        was_blocked = self._theme_action.blockSignals(True)
-        self._theme_action.setChecked(resolved_theme == "light")
-        self._theme_action.blockSignals(was_blocked)
+        raw_theme = str(config.get("appearance", {}).get("theme", "dark") or "dark")
+        theme_mode: Mode = cast(Mode, raw_theme if raw_theme in ("light", "dark", "system") else "dark")
+        self._apply_theme_mode(theme_mode, persist=False)
 
         language = config.get("appearance", {}).get("language", "en")
         if language != self.settings.value("appearance/language", "en"):
@@ -3770,20 +3477,9 @@ class DownloadWindow(QMainWindow):
         self.manager.set_max_download_speed(0)
 
     def _set_light_mode(self, enabled: bool) -> None:
-        """Keep the quick theme action and persisted setting in light mode."""
-        theme = "light"
-        set_theme(theme)
-        self.setStyleSheet(build_stylesheet())
-        self.converter_widget.apply_theme()
-        self._refresh_telemetry_icons()
-        was_blocked = self._theme_action.blockSignals(True)
-        self._theme_action.setChecked(True)
-        self._theme_action.blockSignals(was_blocked)
-        appearance = self.config_manager.get_section("appearance")
-        appearance["theme"] = theme
-        self.config_manager.update_section("appearance", appearance)
-        self.config_manager.save()
-        self.settings.setValue("appearance/theme", theme)
+        """Toggle between Enterprise Light mode and Midnight Navy Dark mode."""
+        target: Mode = "light" if enabled else "dark"
+        self._apply_theme_mode(target, persist=True)
 
     def _refresh_telemetry_icons(self) -> None:
         # New layout doesn't use telemetry icons in header
@@ -3812,17 +3508,6 @@ class DownloadWindow(QMainWindow):
 
         self.converter_widget.retranslate()
 
-        # Legacy navigation buttons
-        if hasattr(self, "downloads_nav_button"):
-            compact_nav = self.width() < BP_COMPACT_WIDTH
-            self.downloads_nav_button.setText("" if compact_nav else tr("navigation.downloads"))
-            self.downloads_nav_button.setToolTip(tr("navigation.downloads"))
-            self.downloads_nav_button.setAccessibleName(tr("navigation.downloads"))
-        if hasattr(self, "converter_nav_button"):
-            compact_nav = self.width() < BP_COMPACT_WIDTH
-            self.converter_nav_button.setText("" if compact_nav else tr("navigation.converter"))
-            self.converter_nav_button.setToolTip(tr("navigation.converter"))
-            self.converter_nav_button.setAccessibleName(tr("navigation.converter"))
 
         if hasattr(self, "_theme_action"):
             self._theme_action.setText(tr("theme.light_mode"))
@@ -3839,10 +3524,11 @@ class DownloadWindow(QMainWindow):
         self.convert_button.setToolTip(tr("details.convert_button_hint"))
         if hasattr(self, "schedule_checkbox"):
             self.schedule_checkbox.setToolTip(tr("checkbox.schedule_tooltip"))
-        if hasattr(self, "clipboard_monitor_checkbox"):
+        if self.clipboard_monitor_checkbox is not None:
             self.clipboard_monitor_checkbox.setToolTip(tr("checkbox.clipboard_tooltip"))
-        if hasattr(self, "_metrics_heading"):
-            self._metrics_heading.setText(tr("metrics.heading"))
+        metrics_heading = getattr(self, "_metrics_heading", None)
+        if metrics_heading is not None:
+            metrics_heading.setText(tr("metrics.heading"))
         self.search_field.setPlaceholderText(tr("search.placeholder"))
         self._retranslate_filter_controls()
         self.status_label.setText(tr("status.ready"))
@@ -3898,133 +3584,24 @@ class DownloadWindow(QMainWindow):
             action.setText(label)
 
     def check_updates(self) -> None:
-        from download_manager import updater
-
-        task = updater.UpdateCheckerTask()
-        self._update_tasks.add(task)
-
-        def checked(info: updater.UpdateInfo) -> None:
-            self._update_tasks.discard(task)
-            app_newer = bool(
-                info.app_version and updater.compare_versions(info.app_version, __version__) > 0
-            )
-            local_extractor = updater.installed_extractor_version() or str(
-                self.database.get_setting("extractor_version", "0.0.0")
-            )
-            extractor_newer = bool(
-                info.extractor_version
-                and updater.compare_versions(info.extractor_version, local_extractor) > 0
-            )
-            if not app_newer and not extractor_newer:
-                QMessageBox.information(
-                    self,
-                    tr("update.uptodate_title"),
-                    tr("update.uptodate_message"),
-                )
-                return
-
-            message = info.release_notes or ""
-            box = QMessageBox(self)
-            box.setIcon(QMessageBox.Icon.Information)
-            box.setWindowTitle(tr("update.available_title"))
-            box.setText(message or tr("update.available_message", version=info.app_version))
-            if app_newer:
-                box.addButton(tr("updates.download_install"), QMessageBox.ButtonRole.AcceptRole)
-            if extractor_newer:
-                box.addButton(tr("updates.update_extractor"), QMessageBox.ButtonRole.ActionRole)
-            box.addButton(QMessageBox.StandardButton.Close)
-            box.exec()
-            clicked_button = box.clickedButton()
-            if clicked_button is not None:
-                clicked_text = clicked_button.text()
-                if app_newer and clicked_text == tr("updates.download_install"):
-                    self._download_and_install_app(info.app_url)
-                elif extractor_newer and clicked_text == tr("updates.update_extractor"):
-                    self._update_extractor(info)
-
-        def failed(error: str) -> None:
-            self._update_tasks.discard(task)
-            logger.warning("Update check failed: %s", error)
-            QMessageBox.information(
-                self,
-                tr("update.uptodate_title"),
-                tr("updates.error", error=error),
-            )
-
-        task.signals.checked.connect(checked)
-        task.signals.failed.connect(failed)
-        QThreadPool.globalInstance().start(task)
+        self._update_coordinator.check_updates()
 
     def _start_update_action(
         self,
         action: Callable[[], object],
         on_success: Callable[[object], object],
     ) -> None:
-        from download_manager.updater import UpdateActionTask
-
-        task = UpdateActionTask(action)
-        self._update_tasks.add(task)
-
-        def completed(result: object) -> None:
-            self._update_tasks.discard(task)
-            on_success(result)
-
-        def failed(error: str) -> None:
-            self._update_tasks.discard(task)
-            logger.warning("Update action failed: %s", error)
-            QMessageBox.warning(self, tr("update.available_title"), error)
-
-        task.signals.completed.connect(completed)
-        task.signals.failed.connect(failed)
-        QThreadPool.globalInstance().start(task)
+        self._update_coordinator.start_update_action(action, on_success)
 
     def _download_and_install_app(self, update_url: str) -> None:
-        from download_manager import updater
-
-        if not update_url:
-            QMessageBox.warning(
-                self,
-                tr("update.available_title"),
-                tr("updates.error", error="Missing installer URL"),
-            )
-            return
-
-        def install() -> str:
-            installer = updater.download_app_installer(self.manager, update_url)
-            updater.launch_installer(installer)
-            return installer
-
-        self._start_update_action(
-            install,
-            lambda _installer: QMessageBox.information(
-                self, tr("update.available_title"), tr("updates.restart_required")
-            ),
+        self._update_coordinator.download_and_install_app(
+            update_url,
+            message_box_cls=QMessageBox,
+            thread_pool_fn=QThreadPool.globalInstance,
         )
 
     def _update_extractor(self, info: object) -> None:
-        from download_manager import updater
-
-        url = getattr(info, "extractor_url", "")
-        version = getattr(info, "extractor_version", "")
-
-        if not url:
-            QMessageBox.warning(
-                self,
-                tr("update.available_title"),
-                tr("updates.error", error="Missing extractor update URL"),
-            )
-            return
-
-        def install() -> object:
-            return updater.install_extractor_update(url, version)
-
-        def installed(_directory: object) -> None:
-            self.database.set_setting("extractor_version", version)
-            QMessageBox.information(
-                self, tr("update.available_title"), tr("updates.extractor_updated")
-            )
-
-        self._start_update_action(install, installed)
+        self._update_coordinator.update_extractor(info)
 
     def _version_compare(self, v1: str, v2: str) -> int:
         def parse(v: str) -> tuple[int, ...]:
@@ -4122,7 +3699,7 @@ def _start_in_tray(argv: list[str] | None = None) -> bool:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--minimized", "--tray", action="store_true", dest="minimized")
     args, _ = parser.parse_known_args(sys.argv[1:] if argv is None else argv)
-    return args.minimized
+    return bool(args.minimized)
 
 
 def launch_app() -> None:
@@ -4178,35 +3755,15 @@ def launch_app() -> None:
     set_scale_factor(scale_factor_for(actual_dpi))
     logger.info("DPI scale factor: %.2fx  (%.0f DPI)", scale_factor(), actual_dpi)
 
-    # --- Application stylesheet: Deep Midnight Navy + 3uTools Azure Blue ---
-    # Resolved through resources.resource_path() so it survives PyInstaller
-    # freezing (sys._MEIPASS) as well as source-tree runs.  The QSS string is
-    # applied to the QApplication before any window is shown, and an empty or
-    # missing result is logged loudly instead of failing silently.
-    from download_manager.resources import resource_path
-
-    _qss_path = resource_path("download_manager", "ui", "styles.qss")
-    try:
-        _application_stylesheet = _qss_path.read_text(encoding="utf-8")
-    except OSError as _exc:
-        logger.error(
-            "Failed to load styles.qss from %s: %s; the application will run unstyled",
-            _qss_path,
-            _exc,
-        )
-        _application_stylesheet = ""
-    if not _application_stylesheet.strip():
-        logger.error(
-            "styles.qss at %s is empty or missing; Aurelia will fall back to "
-            "unstyled gray Qt widgets in the frozen .exe",
-            _qss_path,
-        )
+    setup_config = ConfigManager()
+    configured_theme = str(setup_config.get("appearance.theme", "dark") or "dark")
+    set_theme(cast(Mode, configured_theme if configured_theme in ("light", "dark", "system") else "dark"))
+    _application_stylesheet = build_stylesheet()
     app.setStyleSheet(_application_stylesheet)
 
     app_icon = QIcon(str(asset_path("download-manager.svg")))
     app.setWindowIcon(app_icon)
 
-    setup_config = ConfigManager()
     from download_manager.capture_registry import CaptureRegistry
     from download_manager.ui.about_dialog import EulaAcceptanceDialog
 
@@ -4260,8 +3817,8 @@ def launch_app() -> None:
         QTimer.singleShot(
             0,
             lambda: (
-                window.show_pending_first_run_tour()
-                if (shiboken6.isValid(window) if shiboken6 else True)
+                window.show_pending_first_run_tour()  # noqa: F821
+                if (shiboken6.isValid(window) if shiboken6 else True)  # noqa: F821
                 else None
             ),
         )  # noqa: F821

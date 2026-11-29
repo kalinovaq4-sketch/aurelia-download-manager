@@ -680,6 +680,17 @@ class DownloadQueue:
         self.save_to_file(self.storage_path)
         return self._execute(manager, [status], output_dir)
 
+    def _execute_single(
+        self,
+        manager: Any,
+        status: DownloadStatus,
+        output_dir: str | os.PathLike[str] | None = None,
+    ) -> str:
+        """Run a single download item and return the result path."""
+        active_items = [status]
+        results = self._execute(manager, active_items, output_dir)
+        return results[0] if results else ""
+
     def _execute(
         self,
         manager: Any,
@@ -916,10 +927,12 @@ class DownloadQueue:
                 return ""
 
         worker_limit = max(1, int(getattr(manager, "workers", 4)))
+        concurrent_downloads = max(1, int(getattr(manager, "max_concurrent_downloads", 16)))
         logger.info(
-            "Starting %d downloads with %d concurrent workers", len(active_items), worker_limit
+            "Starting %d downloads with %d concurrent files (each using up to %d segment workers)",
+            len(active_items), concurrent_downloads, worker_limit
         )
-        with ThreadPoolExecutor(max_workers=min(len(active_items), worker_limit)) as executor:
+        with ThreadPoolExecutor(max_workers=min(len(active_items), concurrent_downloads)) as executor:
             results = list(executor.map(lambda item: run_item(item), active_items))
 
         for item in self.items:

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent, QFont
+from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent, QFont, QResizeEvent
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -38,6 +40,8 @@ from download_manager.ui.theme import (
     SUNKEN_SURFACE,
     TEXT_BRIGHT,
     TEXT_MUTED_DARK,
+    Theme,
+    current_theme,
     scale,
 )
 from download_manager.universal_converter import (
@@ -185,7 +189,7 @@ VIDEO_SPEED_MODES: tuple[str, ...] = (
     "High Compression",
 )
 
-FFMPEG_FORMAT_CODEC: dict[str, dict[str, str]] = {
+FFMPEG_FORMAT_CODEC: dict[str, dict[str, str | None]] = {
     ".mp3": {"audio_codec": "libmp3lame"},
     ".wav": {"audio_codec": "pcm_s16le"},
     ".aac": {"audio_codec": "aac"},
@@ -403,6 +407,8 @@ class BatchItemWidget(QWidget):
         super().__init__(parent)
         self.source = source
         self.target = target
+        self.setMinimumHeight(scale(36))
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(scale(10), scale(8), scale(10), scale(8))
@@ -411,13 +417,13 @@ class BatchItemWidget(QWidget):
         self.name_label = QLabel(source.name)
         self.name_label.setObjectName("batchItemName")
         self.name_label.setWordWrap(True)
-        self.name_label.setMinimumWidth(scale(150))
 
         self.info_label = QLabel(f"{source.suffix.upper()} -> {target.suffix.upper()}")
         self.info_label.setObjectName("batchItemInfo")
 
         self.progress = QProgressBar()
         self.progress.setObjectName("batchItemProgress")
+        self.progress.setAccessibleName(tr("converter.batch_progress", name=source.name))
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         self.progress.setFixedHeight(scale(8))
@@ -425,7 +431,7 @@ class BatchItemWidget(QWidget):
 
         self.status_label = QLabel(tr("converter.batch_pending"))
         self.status_label.setObjectName("batchItemStatus")
-        self.status_label.setMinimumWidth(scale(120))
+        self.status_label.setWordWrap(True)
 
         layout.addWidget(self.name_label, 1)
         layout.addWidget(self.info_label)
@@ -441,6 +447,7 @@ class MediaConverterWidget(QWidget):
     def __init__(self, output_dir: str | Path, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.output_dir = Path(output_dir)
+        self._last_output_path: Path | None = None
         self.source: Path | None = None
         self.sources: list[Path] = []
         self._task: ConverterTask | UniversalConverterTask | None = None
@@ -487,6 +494,7 @@ class MediaConverterWidget(QWidget):
         # ------------------------------------------------------------------
         workspace = QHBoxLayout()
         workspace.setSpacing(scale(16))
+        self._workspace_layout = workspace
 
         # Left card — File Drop Zone & Batch Queue (58%).
         left_card = QFrame()
@@ -497,7 +505,8 @@ class MediaConverterWidget(QWidget):
 
         self.drop_area = FileDropFrame()
         self.drop_area.setObjectName("converterDropArea")
-        self.drop_area.setMinimumHeight(scale(115))
+        self.drop_area.setMinimumHeight(scale(105))
+        self.drop_area.setMaximumHeight(scale(125))
         self.drop_area.path_dropped.connect(self._on_files_dropped)
         drop_inner = QVBoxLayout(self.drop_area)
         drop_inner.setContentsMargins(scale(20), scale(24), scale(20), scale(24))
@@ -505,6 +514,7 @@ class MediaConverterWidget(QWidget):
         self.source_label = QLabel(tr("converter.drop_prompt"))
         self.source_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.source_label.setWordWrap(True)
+        self.source_label.setObjectName("converterDropLabel")
         drop_inner.addWidget(self.source_label)
         self.browse_button = QPushButton(tr("converter.browse"))
         self.browse_button.clicked.connect(self.browse_files)
@@ -535,8 +545,11 @@ class MediaConverterWidget(QWidget):
 
         self.batch_list = QListWidget()
         self.batch_list.setObjectName("converterBatchList")
-        self.batch_list.setMinimumHeight(scale(130))
+        self.batch_list.setMinimumHeight(scale(160))
         self.batch_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.batch_list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+        self.batch_list.setSpacing(scale(2))
+        self.batch_list.setUniformItemSizes(True)
         batch_layout.addWidget(self.batch_list, 1)
         left_layout.addWidget(batch_card, 1)
         workspace.addWidget(left_card, 58)
@@ -613,12 +626,16 @@ class MediaConverterWidget(QWidget):
         target_label.setObjectName("panelSubheading")
         self.target_format_combo = QComboBox()
         self.target_format_combo.setObjectName("converterTargetFormat")
+        self.target_format_combo.setAccessibleName(tr("converter.format"))
+        target_label.setBuddy(self.target_format_combo)
         self.target_format_combo.setMinimumHeight(scale(36))
         self._populate_target_formats("Audio")
 
         self.quality_label = QLabel(tr("converter.quality"))
         self.quality_label.setObjectName("panelSubheading")
         self.quality_combo = QComboBox()
+        self.quality_combo.setAccessibleName(tr("converter.quality"))
+        self.quality_label.setBuddy(self.quality_combo)
         self.quality_combo.setMinimumHeight(scale(36))
 
         # Target Format (62%) and Quality (38%) share one row to save vertical
@@ -647,6 +664,8 @@ class MediaConverterWidget(QWidget):
         self.resolution_label = QLabel(tr("converter.resolution"))
         self.resolution_label.setObjectName("panelSubheading")
         self.resolution_combo = QComboBox()
+        self.resolution_combo.setAccessibleName(tr("converter.resolution"))
+        self.resolution_label.setBuddy(self.resolution_combo)
         self.resolution_combo.setMinimumHeight(scale(36))
         for resolution in VIDEO_RESOLUTIONS:
             self.resolution_combo.addItem(resolution)
@@ -660,6 +679,8 @@ class MediaConverterWidget(QWidget):
         self.speed_label = QLabel(tr("converter.speed_mode"))
         self.speed_label.setObjectName("panelSubheading")
         self.speed_combo = QComboBox()
+        self.speed_combo.setAccessibleName(tr("converter.speed_mode"))
+        self.speed_label.setBuddy(self.speed_combo)
         self.speed_combo.setMinimumHeight(scale(36))
         for mode in VIDEO_SPEED_MODES:
             self.speed_combo.addItem(mode)
@@ -675,7 +696,7 @@ class MediaConverterWidget(QWidget):
         self.open_folder_checkbox.setChecked(True)
         right_layout.addWidget(self.open_folder_checkbox)
 
-        presets_heading = QLabel("Quick Presets")
+        presets_heading = QLabel(tr("converter.quick_presets"))
         presets_heading.setObjectName("panelSubheading")
         right_layout.addWidget(presets_heading)
 
@@ -692,6 +713,7 @@ class MediaConverterWidget(QWidget):
             preset_card.setMinimumHeight(scale(52))
             preset_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             preset_card.setCursor(Qt.CursorShape.PointingHandCursor)
+            preset_card.setAccessibleName(f"{label}. {subtitle}")
 
             preset_inner = QVBoxLayout(preset_card)
             preset_inner.setContentsMargins(scale(8), scale(12), scale(8), scale(12))
@@ -744,10 +766,11 @@ class MediaConverterWidget(QWidget):
         footer_card = QFrame()
         footer_card.setObjectName("converterFooterCard")
         footer_layout = QHBoxLayout(footer_card)
+        self._footer_layout = footer_layout
         footer_layout.setContentsMargins(scale(20), scale(12), scale(20), scale(12))
         footer_layout.setSpacing(scale(12))
 
-        self.status_label = QLabel("Ready to convert")
+        self.status_label = QLabel(tr("converter.ready"))
         self.status_label.setWordWrap(True)
         self.status_label.setObjectName("panelValue")
         footer_layout.addWidget(self.status_label, 1)
@@ -784,6 +807,23 @@ class MediaConverterWidget(QWidget):
         self._refresh_formats()
         self._update_quality_controls()
         self._update_category_pills()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        """Stack the converter workspace and footer on narrow desktop widths."""
+        super().resizeEvent(event)
+        narrow = self.width() < scale(900)
+        if hasattr(self, "_workspace_layout"):
+            self._workspace_layout.setDirection(
+                QHBoxLayout.Direction.TopToBottom
+                if narrow
+                else QHBoxLayout.Direction.LeftToRight
+            )
+        if hasattr(self, "_footer_layout"):
+            self._footer_layout.setDirection(
+                QHBoxLayout.Direction.TopToBottom
+                if narrow
+                else QHBoxLayout.Direction.LeftToRight
+            )
 
     # ------------------------------------------------------------------ #
     # Category pill handling
@@ -908,11 +948,13 @@ class MediaConverterWidget(QWidget):
         self.quality_combo.blockSignals(True)
         self.quality_combo.clear()
         if is_audio:
-            codec = FFMPEG_FORMAT_CODEC.get(self._current_format, {}).get(
-                "audio_codec", "libmp3lame"
+            codec = str(
+                FFMPEG_FORMAT_CODEC.get(self._current_format, {}).get("audio_codec", "libmp3lame")
+                or "libmp3lame"
             )
             for bitrate in AUDIO_BITRATE_CHOICES.get(codec, ("128k", "192k", "320k")):
-                self.quality_combo.addItem(BITRATE_LABELS.get(bitrate, bitrate), bitrate)
+                self.quality_combo.addItem(BITRATE_LABELS.get(bitrate, bitrate))
+                self.quality_combo.setItemData(self.quality_combo.count() - 1, bitrate)
             default_bitrate = AUDIO_DEFAULT_BITRATE.get(self._current_format, "192k")
             index = self.quality_combo.findData(default_bitrate)
             if index < 0:
@@ -1004,8 +1046,9 @@ class MediaConverterWidget(QWidget):
         if not source.is_file() or source in self.sources:
             return
         self.sources.append(source.resolve())
-        item = QListWidgetItem(self.batch_list)
         row = BatchItemWidget(source, self._target_for(source))
+        item = QListWidgetItem(self.batch_list)
+        item.setSizeHint(row.sizeHint())
         self.batch_list.addItem(item)
         self.batch_list.setItemWidget(item, row)
         self._batch_item_widgets[source.resolve()] = row
@@ -1038,9 +1081,18 @@ class MediaConverterWidget(QWidget):
         self.source_label.setText(tr("converter.drop_prompt"))
 
     def open_output_folder(self) -> None:
-        category = self._current_category
-        output_dir = category_directory(self.output_dir, CATEGORY_FOLDERS[category])
-        if output_dir.is_dir():
+        if self._last_output_path is not None and self._last_output_path.exists():
+            output_dir = self._last_output_path.parent
+        else:
+            category = self._current_category
+            output_dir = category_directory(
+                self.output_dir,
+                CATEGORY_FOLDERS[category],
+            )
+        output_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            os.startfile(str(output_dir))
+        except (AttributeError, OSError):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(output_dir)))
 
     # ------------------------------------------------------------------ #
@@ -1059,7 +1111,7 @@ class MediaConverterWidget(QWidget):
             key=f"universal-{extension.lstrip('.')}",
             label=FORMAT_LABELS[extension],
             extension=extension,
-            container=spec.get("container", extension.lstrip(".")),
+            container=str(spec.get("container") or extension.lstrip(".")),
             audio_only=audio_only,
             video_codec=spec.get("video_codec"),
             audio_codec=spec.get("audio_codec"),
@@ -1148,6 +1200,12 @@ class MediaConverterWidget(QWidget):
             return
         extension = str(self.target_format_combo.currentData() or "")
         if not extension:
+            # Fallback: parse "(.ext)" from the display label.
+            import re
+
+            match = re.search(r"\((\.[a-z0-9]+)\)", self.target_format_combo.currentText())
+            extension = match.group(1) if match else ""
+        if not extension:
             return
         # Save strictly to the selected category's folder (Audio→Music,
         # Video→Video, Image→Images), regardless of the source type.
@@ -1211,6 +1269,7 @@ class MediaConverterWidget(QWidget):
         row.progress.setValue(round(fraction * 100))
 
     def _on_batch_succeeded(self, row: BatchItemWidget) -> None:
+        self._last_output_path = row.target
         row.progress.setValue(100)
         row.status_label.setText(tr("converter.batch_done"))
 
@@ -1242,6 +1301,8 @@ class MediaConverterWidget(QWidget):
         self.progress.setValue(round(fraction * 100))
 
     def _on_success(self, path: str) -> None:
+        self._last_output_path = Path(path)
+        self.open_folder_button.setEnabled(True)
         self.status_label.setText(tr("converter.done", name=Path(path).name))
         self.conversion_succeeded.emit(path)
 
@@ -1287,6 +1348,22 @@ class MediaConverterWidget(QWidget):
             event.ignore()
 
     def apply_theme(self) -> None:
+        theme = Theme(mode=current_theme())
+        p = theme.palette
+        is_dark = theme.mode == "dark"
+        card_bg = CARD_SURFACE if is_dark else p["surface"]
+        card_border = LIGHT_BORDER if is_dark else p["border"]
+        input_bg = INPUT_SURFACE if is_dark else p["input_bg"]
+        sunken_bg = SUNKEN_SURFACE if is_dark else p["surface_raised"]
+        hover_bg = SLATE_800 if is_dark else p["border"]
+        text_primary = TEXT_BRIGHT if is_dark else p["text_primary"]
+        text_muted = TEXT_MUTED_DARK if is_dark else p["text_muted"]
+        accent = COBALT_BLUE if is_dark else p["primary"]
+        accent_alt = LIGHT_ACCENT if is_dark else p["primary_hover"]
+        deep_accent = DEEP_BLUE if is_dark else p["primary_light"]
+        drop_border = DEEP_BLUE if is_dark else p["primary"]
+        success = EMERALD_GREEN if is_dark else p["success"]
+        selected_text = "#FFFFFF" if is_dark else p["text_primary"]
         self.setStyleSheet(
             f"""
             QFrame#converterHeaderCard {{
@@ -1301,49 +1378,44 @@ class MediaConverterWidget(QWidget):
             QCheckBox::indicator {{
                 width: {scale(18)}px;
                 height: {scale(18)}px;
-                border: 2px solid {LIGHT_BORDER};
+                border: 2px solid {card_border};
                 border-radius: {scale(4)}px;
-                background: {INPUT_SURFACE};
+                background: {input_bg};
             }}
             QCheckBox::indicator:checked {{
-                background: {COBALT_BLUE};
-                border-color: {COBALT_BLUE};
+                background: {accent};
+                border-color: {accent};
             }}
             QFrame#converterLeftCard, QFrame#converterRightCard,
             QFrame#converterFooterCard {{
-                background: {CARD_SURFACE};
-                border: 1px solid {LIGHT_BORDER};
+                background: {card_bg};
+                border: 1px solid {card_border};
                 border-radius: {scale(10)}px;
             }}
             QFrame#converterDropArea {{
-                border: 2px dashed {DEEP_BLUE};
+                border: 2px dashed {drop_border};
                 border-radius: {scale(10)}px;
-                background: {SUNKEN_SURFACE};
+                background: {sunken_bg};
             }}
             QFrame#converterDropArea:focus {{
-                border-color: {COBALT_BLUE};
+                border-color: {accent};
             }}
-            QFrame#converterSelectorCard {{
-                background: {CARD_SURFACE};
-                border: 1px solid {LIGHT_BORDER};
-                border-radius: {scale(10)}px;
-            }}
-            QFrame#converterBatchCard {{
-                background: {CARD_SURFACE};
-                border: 1px solid {LIGHT_BORDER};
+            QFrame#converterSelectorCard, QFrame#converterBatchCard {{
+                background: {card_bg};
+                border: 1px solid {card_border};
                 border-radius: {scale(10)}px;
             }}
             QProgressBar#batchItemProgress {{
-                background: {SUNKEN_SURFACE};
+                background: {sunken_bg};
                 border: 0;
                 border-radius: {scale(4)}px;
             }}
             QProgressBar#batchItemProgress::chunk {{
-                background: {COBALT_BLUE};
+                background: {accent};
                 border-radius: {scale(4)}px;
             }}
             QPushButton.proButtonPrimary {{
-                background: {LIGHT_ACCENT};
+                background: {accent_alt};
                 color: #FFFFFF;
                 border: 0;
                 border-radius: {scale(8)}px;
@@ -1351,32 +1423,32 @@ class MediaConverterWidget(QWidget):
                 min-height: {scale(36)}px;
             }}
             QPushButton.proButtonPrimary:hover {{
-                background: {COBALT_BLUE};
+                background: {accent};
             }}
             QPushButton.proButtonPrimary:disabled {{
-                background: {SUNKEN_SURFACE};
-                color: {TEXT_MUTED_DARK};
+                background: {sunken_bg};
+                color: {text_muted};
             }}
             QPushButton.proButtonSecondary {{
-                background: {INPUT_SURFACE};
-                color: {TEXT_BRIGHT};
-                border: 1px solid {LIGHT_BORDER};
+                background: {input_bg};
+                color: {text_primary};
+                border: 1px solid {card_border};
                 border-radius: {scale(8)}px;
                 font-weight: 600;
                 min-height: {scale(36)}px;
             }}
             QPushButton.proButtonSecondary:hover {{
-                background: {SLATE_800};
+                background: {hover_bg};
             }}
             QPushButton.proButtonSecondary:disabled {{
-                background: {SUNKEN_SURFACE};
-                color: {TEXT_MUTED_DARK};
-                border-color: {LIGHT_BORDER};
+                background: {sunken_bg};
+                color: {text_muted};
+                border-color: {card_border};
             }}
             QPushButton.categoryPill {{
-                background: {SLATE_800};
-                color: {TEXT_BRIGHT};
-                border: 1px solid {LIGHT_BORDER};
+                background: {hover_bg};
+                color: {text_primary};
+                border: 1px solid {card_border};
                 border-radius: {scale(17)}px;
                 font-weight: 600;
                 font-size: 12px;
@@ -1384,43 +1456,69 @@ class MediaConverterWidget(QWidget):
                 min-height: {scale(34)}px;
             }}
             QPushButton.categoryPill:checked {{
-                background: {SLATE_800};
-                color: {COBALT_BLUE};
-                border-color: {COBALT_BLUE};
+                background: {deep_accent};
+                color: {selected_text};
+                border-color: {accent};
             }}
             QPushButton.categoryPill:hover:!checked {{
-                background: {INPUT_SURFACE};
+                background: {input_bg};
             }}
             QPushButton.presetCard {{
-                background: {INPUT_SURFACE};
-                color: {TEXT_BRIGHT};
-                border: 1px solid {LIGHT_BORDER};
+                background: {input_bg};
+                color: {text_primary};
+                border: 1px solid {card_border};
                 border-radius: {scale(10)}px;
                 text-align: left;
             }}
             QPushButton.presetCard:hover {{
-                background: {DEEP_BLUE};
-                border-color: {COBALT_BLUE};
+                background: {deep_accent};
+                border-color: {accent};
             }}
             QListWidget#converterBatchList {{
-                background: {SUNKEN_SURFACE};
-                color: {TEXT_BRIGHT};
-                border: 1px solid {LIGHT_BORDER};
+                background: {sunken_bg};
+                color: {text_primary};
+                border: 1px solid {card_border};
                 border-radius: {scale(6)}px;
                 outline: 0;
             }}
+            QListWidget#converterBatchList::item {{
+                background: transparent;
+                border: none;
+                padding: {scale(4)}px {scale(8)}px;
+                min-height: {scale(36)}px;
+            }}
+            QListWidget#converterBatchList::item:selected {{
+                background: {deep_accent};
+            }}
+            QWidget#batchItemName {{
+                color: {text_primary};
+                font-size: 12px;
+                font-weight: 600;
+            }}
+            QWidget#batchItemInfo {{
+                color: {text_muted};
+                font-size: 11px;
+            }}
+            QWidget#batchItemStatus {{
+                color: {text_muted};
+                font-size: 11px;
+            }}
+            QLabel#converterDropLabel {{
+                color: {text_primary};
+                font-size: 13px;
+            }}
             QProgressBar {{
-                background: {SUNKEN_SURFACE};
+                background: {sunken_bg};
                 border: 0;
                 border-radius: {scale(5)}px;
                 height: {scale(10)}px;
             }}
             QProgressBar::chunk {{
-                background: {COBALT_BLUE};
+                background: {accent};
                 border-radius: {scale(5)}px;
             }}
             QProgressBar[state="complete"]::chunk {{
-                background: {EMERALD_GREEN};
+                background: {success};
             }}
             """
         )

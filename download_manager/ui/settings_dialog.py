@@ -54,13 +54,6 @@ from download_manager.browser_setup import (
     install_extension_files,
     show_setup_guide,
 )
-from download_manager.config import (
-    DEFAULT_MAX_WORKERS,
-    DEFAULT_YT_DLP_BUFFER_SIZE,
-    DEFAULT_YT_DLP_CONCURRENT_FRAGMENTS,
-    DEFAULT_YT_DLP_HTTP_CHUNK_SIZE,
-    DEFAULT_YT_DLP_RETRIES,
-)
 from download_manager.i18n import get_supported_languages, tr
 from download_manager.startup_manager import WindowsStartupManager
 from download_manager.ui.theme import scale
@@ -156,12 +149,21 @@ class SettingsDialog(QDialog):
         tab_layout.addRow(tr("settings.download_directory"), dir_row)
 
         self.workers_spin = QSpinBox()
-        self.workers_spin.setRange(1, 32)
+        self.workers_spin.setRange(1, 512)
         self.workers_spin.setToolTip(tr("settings.workers_tooltip"))
-        tab_layout.addRow(tr("settings.max_concurrent_downloads"), self.workers_spin)
+        tab_layout.addRow(tr("settings.segments_per_file"), self.workers_spin)
+
+        self.max_concurrent_downloads_spin = QSpinBox()
+        self.max_concurrent_downloads_spin.setRange(1, 4096)
+        self.max_concurrent_downloads_spin.setToolTip(
+            tr("settings.max_concurrent_downloads_tooltip")
+        )
+        tab_layout.addRow(
+            tr("settings.max_concurrent_downloads"), self.max_concurrent_downloads_spin
+        )
 
         self.timeout_spin = QSpinBox()
-        self.timeout_spin.setRange(5, 300)
+        self.timeout_spin.setRange(5, 600)
         self.timeout_spin.setSuffix(" s")
         self.timeout_spin.setToolTip(tr("settings.timeout_tooltip"))
         tab_layout.addRow(tr("settings.connection_timeout"), self.timeout_spin)
@@ -216,26 +218,26 @@ class SettingsDialog(QDialog):
         tab_layout.setContentsMargins(scale(16), scale(16), scale(16), scale(16))
 
         self.workers_spin = QSpinBox()
-        self.workers_spin.setRange(1, DEFAULT_MAX_WORKERS)
+        self.workers_spin.setRange(1, 512)
         self.workers_spin.setToolTip(tr("settings.workers_tooltip"))
-        tab_layout.addRow(tr("settings.max_concurrent_downloads"), self.workers_spin)
+        tab_layout.addRow(tr("settings.segments_per_file"), self.workers_spin)
 
         self.chunk_size_spin = QSpinBox()
-        self.chunk_size_spin.setRange(64, 8192)
+        self.chunk_size_spin.setRange(64, 65536)
         self.chunk_size_spin.setSuffix(" KB")
         self.chunk_size_spin.setSingleStep(64)
         self.chunk_size_spin.setToolTip(tr("settings.chunk_size_tooltip"))
         tab_layout.addRow(tr("settings.chunk_size"), self.chunk_size_spin)
 
         self.concat_buffer_spin = QSpinBox()
-        self.concat_buffer_spin.setRange(64, 8192)
+        self.concat_buffer_spin.setRange(64, 65536)
         self.concat_buffer_spin.setSuffix(" KB")
         self.concat_buffer_spin.setSingleStep(64)
         tab_layout.addRow(tr("settings.concat_buffer"), self.concat_buffer_spin)
 
         # yt-dlp accelerated fragment download settings
         self.yt_dlp_concurrent_fragments_spin = QSpinBox()
-        self.yt_dlp_concurrent_fragments_spin.setRange(1, 32)
+        self.yt_dlp_concurrent_fragments_spin.setRange(1, 256)
         self.yt_dlp_concurrent_fragments_spin.setToolTip(
             tr("settings.yt_dlp_concurrent_fragments_tooltip")
         )
@@ -244,14 +246,14 @@ class SettingsDialog(QDialog):
         )
 
         self.yt_dlp_buffer_size_spin = QSpinBox()
-        self.yt_dlp_buffer_size_spin.setRange(64, 2048)
+        self.yt_dlp_buffer_size_spin.setRange(64, 65536)
         self.yt_dlp_buffer_size_spin.setSuffix(" KB")
         self.yt_dlp_buffer_size_spin.setSingleStep(64)
         self.yt_dlp_buffer_size_spin.setToolTip(tr("settings.yt_dlp_buffer_size_tooltip"))
         tab_layout.addRow(tr("settings.yt_dlp_buffer_size"), self.yt_dlp_buffer_size_spin)
 
         self.yt_dlp_http_chunk_size_spin = QSpinBox()
-        self.yt_dlp_http_chunk_size_spin.setRange(1, 100)
+        self.yt_dlp_http_chunk_size_spin.setRange(1, 500)
         self.yt_dlp_http_chunk_size_spin.setSuffix(" MB")
         self.yt_dlp_http_chunk_size_spin.setToolTip(tr("settings.yt_dlp_http_chunk_size_tooltip"))
         tab_layout.addRow(tr("settings.yt_dlp_http_chunk_size"), self.yt_dlp_http_chunk_size_spin)
@@ -433,6 +435,7 @@ class SettingsDialog(QDialog):
         )
         self.telegram_connect_button = QPushButton(tr("telegram.connect_account"))
         self.telegram_connect_button.setObjectName("secondary")
+        self.telegram_connect_button.clicked.connect(self._connect_telegram)
         telegram_layout.addRow("", self.telegram_connect_button)
         tab_layout.addRow(telegram_group)
 
@@ -447,25 +450,36 @@ class SettingsDialog(QDialog):
 
         show_setup_guide(extension_dir, browser_guides(), bridge_is_running(), parent=self)
 
+    def _connect_telegram(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        QMessageBox.information(
+            self,
+            tr("telegram.connect_account"),
+            "Telegram integration will be available in a future update.",
+        )
+
     def _load_settings(self) -> None:
         config = self.config_manager.config
 
         download = config.get("download", {})
         self.download_dir_label.setText(download.get("output_directory", "~/Downloads"))
-        self.workers_spin.setValue(download.get("workers", 16))
-        self.timeout_spin.setValue(download.get("timeout", 60))
-        self.chunk_size_spin.setValue(download.get("chunk_size", 262144) // 1024)
-        self.concat_buffer_spin.setValue(download.get("concat_buffer", 1024) // 1024)
+        self.workers_spin.setValue(download.get("workers", 256))
+        self.timeout_spin.setValue(download.get("timeout", 300))
+        self.chunk_size_spin.setValue(download.get("chunk_size", 16777216) // 1024)
+        self.concat_buffer_spin.setValue(download.get("concat_buffer", 67108864) // 1024)
+
+        network = config.get("network", {})
+        self.max_concurrent_downloads_spin.setValue(network.get("max_concurrent_downloads", 1024))
+
         self.yt_dlp_concurrent_fragments_spin.setValue(
-            download.get("yt_dlp_concurrent_fragments", DEFAULT_YT_DLP_CONCURRENT_FRAGMENTS)
+            download.get("yt_dlp_concurrent_fragments", 128)
         )
-        self.yt_dlp_buffer_size_spin.setValue(
-            download.get("yt_dlp_buffer_size", DEFAULT_YT_DLP_BUFFER_SIZE) // 1024
-        )
+        self.yt_dlp_buffer_size_spin.setValue(download.get("yt_dlp_buffer_size", 16777216) // 1024)
         self.yt_dlp_http_chunk_size_spin.setValue(
-            download.get("yt_dlp_http_chunk_size", DEFAULT_YT_DLP_HTTP_CHUNK_SIZE) // (1024 * 1024)
+            download.get("yt_dlp_http_chunk_size", 209715200) // (1024 * 1024)
         )
-        self.yt_dlp_retries_spin.setValue(download.get("yt_dlp_retries", DEFAULT_YT_DLP_RETRIES))
+        self.yt_dlp_retries_spin.setValue(download.get("yt_dlp_retries", 10))
         download["max_speed"] = 0
         self.verify_ssl_checkbox.setChecked(download.get("verify_ssl", True))
         self.follow_redirects_checkbox.setChecked(download.get("follow_redirects", True))
@@ -584,6 +598,7 @@ class SettingsDialog(QDialog):
         network["rate_limit_domains"] = self.rate_limit_edit.text()
         network["custom_headers"] = self.custom_headers_edit.text()
         network["bandwidth_schedule"] = self.bandwidth_schedule_edit.text()
+        network["max_concurrent_downloads"] = self.max_concurrent_downloads_spin.value()
         self.config_manager.update_section("network", network)
 
         media = self.config_manager.get_section("media")

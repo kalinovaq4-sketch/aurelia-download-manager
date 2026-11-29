@@ -402,6 +402,25 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === "AURELIA_OPEN_DOWNLOAD_DIALOG") {
+    const requestId = message.requestId ?? Date.now();
+    const body = {
+      url: message.url,
+      title: message.title,
+      format: message.format_id,
+      ext: message.ext,
+      resolution: message.resolution,
+      quality_label: message.quality_label,
+      estimated_size: message.estimated_size,
+      has_video: message.has_video,
+      requestId,
+    };
+    bridgeRequest("/open_download_dialog", body)
+      .then((data) => sendResponse({ ok: true, requestId, data }))
+      .catch((error) => sendResponse({ ok: false, requestId, error: error.message }));
+    return true;
+  }
+
   return false;
 });
 

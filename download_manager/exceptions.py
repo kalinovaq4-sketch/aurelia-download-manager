@@ -61,8 +61,8 @@ class ConversionError(AureliaError):
     def __init__(
         self,
         message: str,
-        source: Path,
-        profile: str,
+        source: Path | None = None,
+        profile: str | None = None,
         *,
         cause: Exception | None = None,
     ):

@@ -10,7 +10,7 @@ import aiohttp
 
 from ..config_models import NetworkConfig
 from ..core.cancel_token import CancelToken
-from ..exceptions import HTTPError, NetworkError
+from ..exceptions import CancelledError, HTTPError, NetworkError
 from ..protocols import DownloadResult
 
 logger = logging.getLogger(__name__)
