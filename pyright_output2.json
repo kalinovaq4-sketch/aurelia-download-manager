@@ -1,0 +1,574 @@
+{
+    "version": "1.1.414",
+    "time": "1795881113830",
+    "generalDiagnostics": [
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\browser_service.py",
+            "severity": "error",
+            "message": "Argument of type \"object\" cannot be assigned to parameter \"url\" of type \"str\" in function \"queue_capture\"\n  \"object\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 157,
+                    "character": 23
+                },
+                "end": {
+                    "line": 157,
+                    "character": 27
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\browser_service.py",
+            "severity": "error",
+            "message": "Argument of type \"object\" cannot be assigned to parameter \"media_format\" of type \"str | None\" in function \"queue_capture\"\n  Type \"object\" is not assignable to type \"str | None\"\n    \"object\" is not assignable to \"str\"\n    \"object\" is not assignable to \"None\"",
+            "range": {
+                "start": {
+                    "line": 157,
+                    "character": 23
+                },
+                "end": {
+                    "line": 157,
+                    "character": 27
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\browser_service.py",
+            "severity": "error",
+            "message": "Argument of type \"object\" cannot be assigned to parameter \"convert_profile\" of type \"str\" in function \"queue_capture\"\n  \"object\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 157,
+                    "character": 23
+                },
+                "end": {
+                    "line": 157,
+                    "character": 27
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\browser_service.py",
+            "severity": "error",
+            "message": "Argument of type \"object\" cannot be assigned to parameter \"convert_quality\" of type \"str\" in function \"queue_capture\"\n  \"object\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 157,
+                    "character": 23
+                },
+                "end": {
+                    "line": 157,
+                    "character": 27
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\download_worker.py",
+            "severity": "error",
+            "message": "\"util\" is not a known attribute of module \"urllib3\"",
+            "range": {
+                "start": {
+                    "line": 84,
+                    "character": 36
+                },
+                "end": {
+                    "line": 84,
+                    "character": 40
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\infrastructure\\async_ffmpeg.py",
+            "severity": "error",
+            "message": "\"read\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 63,
+                    "character": 47
+                },
+                "end": {
+                    "line": 63,
+                    "character": 51
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\services\\http_downloader.py",
+            "severity": "error",
+            "message": "\"SegmentRange\" is not iterable\n  \"__iter__\" method not defined",
+            "range": {
+                "start": {
+                    "line": 193,
+                    "character": 20
+                },
+                "end": {
+                    "line": 193,
+                    "character": 37
+                }
+            },
+            "rule": "reportGeneralTypeIssues"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\services\\http_downloader.py",
+            "severity": "error",
+            "message": "\"SegmentRange\" is not iterable\n  \"__iter__\" method not defined",
+            "range": {
+                "start": {
+                    "line": 205,
+                    "character": 29
+                },
+                "end": {
+                    "line": 205,
+                    "character": 45
+                }
+            },
+            "rule": "reportGeneralTypeIssues"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\services\\http_downloader.py",
+            "severity": "error",
+            "message": "Argument of type \"(d: int) -> Task[None]\" cannot be assigned to parameter \"progress\" of type \"(int) -> None\" in function \"_download_range\"\n  Type \"(d: int) -> Task[None]\" is not assignable to type \"(int) -> None\"\n    Function return type \"Task[None]\" is incompatible with type \"None\"\n      \"Task[None]\" is not assignable to \"None\"",
+            "range": {
+                "start": {
+                    "line": 240,
+                    "character": 24
+                },
+                "end": {
+                    "line": 240,
+                    "character": 84
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\services\\media_extractor.py",
+            "severity": "error",
+            "message": "Argument of type \"object | None\" cannot be assigned to parameter \"height\" of type \"int | None\" in function \"__init__\"\n  Type \"object | None\" is not assignable to type \"int | None\"\n    Type \"object\" is not assignable to type \"int | None\"\n      \"object\" is not assignable to \"int\"\n      \"object\" is not assignable to \"None\"",
+            "range": {
+                "start": {
+                    "line": 73,
+                    "character": 23
+                },
+                "end": {
+                    "line": 73,
+                    "character": 42
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\services\\media_extractor.py",
+            "severity": "error",
+            "message": "Argument of type \"object | Literal[0]\" cannot be assigned to parameter \"x\" of type \"ConvertibleToInt\" in function \"__new__\"\n  Type \"object | Literal[0]\" is not assignable to type \"ConvertibleToInt\"\n    Type \"object\" is not assignable to type \"ConvertibleToInt\"\n      \"object\" is not assignable to \"str\"\n      \"object\" is incompatible with protocol \"Buffer\"\n        \"__buffer__\" is not present\n      \"object\" is incompatible with protocol \"SupportsInt\"\n        \"__int__\" is not present\n      \"object\" is incompatible with protocol \"SupportsIndex\"\n  ...",
+            "range": {
+                "start": {
+                    "line": 77,
+                    "character": 29
+                },
+                "end": {
+                    "line": 77,
+                    "character": 60
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\services\\media_extractor.py",
+            "severity": "error",
+            "message": "Argument of type \"object | Literal[0]\" cannot be assigned to parameter \"x\" of type \"ConvertibleToInt\" in function \"__new__\"\n  Type \"object | Literal[0]\" is not assignable to type \"ConvertibleToInt\"\n    Type \"object\" is not assignable to type \"ConvertibleToInt\"\n      \"object\" is not assignable to \"str\"\n      \"object\" is incompatible with protocol \"Buffer\"\n        \"__buffer__\" is not present\n      \"object\" is incompatible with protocol \"SupportsInt\"\n        \"__int__\" is not present\n      \"object\" is incompatible with protocol \"SupportsIndex\"",
+            "range": {
+                "start": {
+                    "line": 77,
+                    "character": 29
+                },
+                "end": {
+                    "line": 77,
+                    "character": 60
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\services\\media_extractor.py",
+            "severity": "error",
+            "message": "Type \"_InfoDict\" is not assignable to declared type \"dict[Unknown, Unknown] | None\"\n  Type \"_InfoDict\" is not assignable to type \"dict[Unknown, Unknown] | None\"\n    \"_InfoDict\" is not assignable to \"dict[Unknown, Unknown]\"\n    \"_InfoDict\" is not assignable to \"None\"",
+            "range": {
+                "start": {
+                    "line": 237,
+                    "character": 27
+                },
+                "end": {
+                    "line": 237,
+                    "character": 70
+                }
+            },
+            "rule": "reportAssignmentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\services\\media_extractor.py",
+            "severity": "error",
+            "message": "\"get\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 251,
+                    "character": 62
+                },
+                "end": {
+                    "line": 251,
+                    "character": 65
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\services\\media_extractor.py",
+            "severity": "error",
+            "message": "Argument of type \"dict[Unknown, Unknown] | None\" cannot be assigned to parameter \"info_dict\" of type \"_InfoDict\" in function \"prepare_filename\"\n  Type \"dict[Unknown, Unknown] | None\" is not assignable to type \"_InfoDict\"\n    \"dict[Unknown, Unknown]\" is not assignable to \"_InfoDict\"",
+            "range": {
+                "start": {
+                    "line": 253,
+                    "character": 60
+                },
+                "end": {
+                    "line": 253,
+                    "character": 64
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\services\\media_extractor.py",
+            "severity": "error",
+            "message": "\"get\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 267,
+                    "character": 29
+                },
+                "end": {
+                    "line": 267,
+                    "character": 32
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\services\\media_extractor.py",
+            "severity": "error",
+            "message": "No overloads for \"__init__\" match the provided arguments",
+            "range": {
+                "start": {
+                    "line": 271,
+                    "character": 35
+                },
+                "end": {
+                    "line": 271,
+                    "character": 45
+                }
+            },
+            "rule": "reportCallIssue"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\services\\media_extractor.py",
+            "severity": "error",
+            "message": "Argument of type \"dict[Unknown, Unknown] | None\" cannot be assigned to parameter \"iterable\" of type \"Iterable[list[bytes]]\" in function \"__init__\"\n  Type \"dict[Unknown, Unknown] | None\" is not assignable to type \"Iterable[list[bytes]]\"\n    \"None\" is incompatible with protocol \"Iterable[list[bytes]]\"\n      \"__iter__\" is not present",
+            "range": {
+                "start": {
+                    "line": 271,
+                    "character": 40
+                },
+                "end": {
+                    "line": 271,
+                    "character": 44
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\converter_widget.py",
+            "severity": "error",
+            "message": "No overloads for \"get\" match the provided arguments",
+            "range": {
+                "start": {
+                    "line": 913,
+                    "character": 27
+                },
+                "end": {
+                    "line": 913,
+                    "character": 85
+                }
+            },
+            "rule": "reportCallIssue"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\converter_widget.py",
+            "severity": "error",
+            "message": "Argument of type \"str | None\" cannot be assigned to parameter \"key\" of type \"str\" in function \"get\"\n  Type \"str | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 913,
+                    "character": 53
+                },
+                "end": {
+                    "line": 913,
+                    "character": 58
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\converter_widget.py",
+            "severity": "error",
+            "message": "No overloads for \"addItem\" match the provided arguments",
+            "range": {
+                "start": {
+                    "line": 914,
+                    "character": 16
+                },
+                "end": {
+                    "line": 914,
+                    "character": 89
+                }
+            },
+            "rule": "reportCallIssue"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\converter_widget.py",
+            "severity": "error",
+            "message": "Argument of type \"str | None\" cannot be assigned to parameter \"icon\" of type \"QIcon | QPixmap\" in function \"addItem\"\n  Type \"str | None\" is not assignable to type \"QIcon | QPixmap\"\n    Type \"str\" is not assignable to type \"QIcon | QPixmap\"\n      \"str\" is not assignable to \"QIcon\"\n      \"str\" is not assignable to \"QPixmap\"",
+            "range": {
+                "start": {
+                    "line": 914,
+                    "character": 43
+                },
+                "end": {
+                    "line": 914,
+                    "character": 79
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\converter_widget.py",
+            "severity": "error",
+            "message": "Argument of type \"str | None\" cannot be assigned to parameter \"container\" of type \"str\" in function \"__init__\"\n  Type \"str | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 1061,
+                    "character": 22
+                },
+                "end": {
+                    "line": 1061,
+                    "character": 66
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\download_service.py",
+            "severity": "error",
+            "message": "Type \"Path\" is not assignable to declared type \"str\"\n  \"Path\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 166,
+                    "character": 26
+                },
+                "end": {
+                    "line": 166,
+                    "character": 77
+                }
+            },
+            "rule": "reportAssignmentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\main_window.py",
+            "severity": "error",
+            "message": "Object of type \"QSettings\" is not callable\n  Attribute \"__call__\" is unknown",
+            "range": {
+                "start": {
+                    "line": 1318,
+                    "character": 12
+                },
+                "end": {
+                    "line": 1318,
+                    "character": 27
+                }
+            },
+            "rule": "reportCallIssue"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\main_window.py",
+            "severity": "error",
+            "message": "Object of type \"QSettings\" is not callable\n  Attribute \"__call__\" is unknown",
+            "range": {
+                "start": {
+                    "line": 1319,
+                    "character": 12
+                },
+                "end": {
+                    "line": 1319,
+                    "character": 27
+                }
+            },
+            "rule": "reportCallIssue"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\main_window.py",
+            "severity": "error",
+            "message": "Argument of type \"object\" cannot be assigned to parameter \"x\" of type \"ConvertibleToInt\" in function \"__new__\"\n  Type \"object\" is not assignable to type \"ConvertibleToInt\"\n    \"object\" is not assignable to \"str\"\n    \"object\" is incompatible with protocol \"Buffer\"\n      \"__buffer__\" is not present\n    \"object\" is incompatible with protocol \"SupportsInt\"\n      \"__int__\" is not present\n    \"object\" is incompatible with protocol \"SupportsIndex\"\n      \"__index__\" is not present",
+            "range": {
+                "start": {
+                    "line": 1992,
+                    "character": 16
+                },
+                "end": {
+                    "line": 1992,
+                    "character": 60
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\main_window.py",
+            "severity": "error",
+            "message": "Argument of type \"object\" cannot be assigned to parameter \"x\" of type \"ConvertibleToInt\" in function \"__new__\"\n  Type \"object\" is not assignable to type \"ConvertibleToInt\"\n    \"object\" is not assignable to \"str\"\n    \"object\" is incompatible with protocol \"Buffer\"\n      \"__buffer__\" is not present\n    \"object\" is incompatible with protocol \"SupportsInt\"\n      \"__int__\" is not present\n    \"object\" is incompatible with protocol \"SupportsIndex\"\n      \"__index__\" is not present",
+            "range": {
+                "start": {
+                    "line": 1993,
+                    "character": 16
+                },
+                "end": {
+                    "line": 1993,
+                    "character": 60
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\main_window.py",
+            "severity": "error",
+            "message": "Argument of type \"object | Literal[0]\" cannot be assigned to parameter \"x\" of type \"ConvertibleToInt\" in function \"__new__\"\n  Type \"object | Literal[0]\" is not assignable to type \"ConvertibleToInt\"\n    Type \"object\" is not assignable to type \"ConvertibleToInt\"\n      \"object\" is not assignable to \"str\"\n      \"object\" is incompatible with protocol \"Buffer\"\n        \"__buffer__\" is not present\n      \"object\" is incompatible with protocol \"SupportsInt\"\n        \"__int__\" is not present\n      \"object\" is incompatible with protocol \"SupportsIndex\"\n  ...",
+            "range": {
+                "start": {
+                    "line": 2085,
+                    "character": 28
+                },
+                "end": {
+                    "line": 2085,
+                    "character": 56
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\main_window.py",
+            "severity": "error",
+            "message": "Argument of type \"object | Literal[0]\" cannot be assigned to parameter \"x\" of type \"ConvertibleToInt\" in function \"__new__\"\n  Type \"object | Literal[0]\" is not assignable to type \"ConvertibleToInt\"\n    Type \"object\" is not assignable to type \"ConvertibleToInt\"\n      \"object\" is not assignable to \"str\"\n      \"object\" is incompatible with protocol \"Buffer\"\n        \"__buffer__\" is not present\n      \"object\" is incompatible with protocol \"SupportsInt\"\n        \"__int__\" is not present\n      \"object\" is incompatible with protocol \"SupportsIndex\"",
+            "range": {
+                "start": {
+                    "line": 2085,
+                    "character": 28
+                },
+                "end": {
+                    "line": 2085,
+                    "character": 56
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\main_window.py",
+            "severity": "error",
+            "message": "\"cast\" is not defined",
+            "range": {
+                "start": {
+                    "line": 2978,
+                    "character": 29
+                },
+                "end": {
+                    "line": 2978,
+                    "character": 33
+                }
+            },
+            "rule": "reportUndefinedVariable"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\main_window.py",
+            "severity": "error",
+            "message": "\"cast\" is not defined",
+            "range": {
+                "start": {
+                    "line": 3030,
+                    "character": 18
+                },
+                "end": {
+                    "line": 3030,
+                    "character": 22
+                }
+            },
+            "rule": "reportUndefinedVariable"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\main_window.py",
+            "severity": "error",
+            "message": "\"cast\" is not defined",
+            "range": {
+                "start": {
+                    "line": 3083,
+                    "character": 29
+                },
+                "end": {
+                    "line": 3083,
+                    "character": 33
+                }
+            },
+            "rule": "reportUndefinedVariable"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\ui\\main_window.py",
+            "severity": "error",
+            "message": "Argument of type \"None\" cannot be assigned to parameter \"effect\" of type \"QGraphicsEffect\" in function \"setGraphicsEffect\"\n  \"None\" is not assignable to \"QGraphicsEffect\"",
+            "range": {
+                "start": {
+                    "line": 3119,
+                    "character": 42
+                },
+                "end": {
+                    "line": 3119,
+                    "character": 46
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "d:\\MY WORK\\New folder\\download_manager\\universal_extractor.py",
+            "severity": "error",
+            "message": "\"object\" is not iterable\n  \"__iter__\" method not defined",
+            "range": {
+                "start": {
+                    "line": 434,
+                    "character": 15
+                },
+                "end": {
+                    "line": 434,
+                    "character": 22
+                }
+            },
+            "rule": "reportGeneralTypeIssues"
+        }
+    ],
+    "summary": {
+        "filesAnalyzed": 118,
+        "errorCount": 35,
+        "warningCount": 0,
+        "informationCount": 0,
+        "timeInSec": 16.289
+    }
+}
+
