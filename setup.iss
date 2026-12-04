@@ -26,7 +26,7 @@ RestartApplications=no
 SetupIconFile=Aurelia.ico
 UninstallDisplayIcon={app}\AureliaDownloadManager.exe
 WizardStyle=modern
-WizardSizePercent=115,115
+WizardSizePercent=100,100
 DisableWelcomePage=no
 DisableReadyPage=no
 DisableFinishedPage=no
@@ -53,10 +53,10 @@ Name: "startup"; Description: "Start Aurelia Download Manager silently in the Sy
 Name: "browserhost"; Description: "Register Browser Auto-Capture Native Messaging Host"; GroupDescription: "Browser integration:"; Flags: unchecked; Check: NativeHostAvailable
 
 [Messages]
-WelcomeLabel2=Welcome to Aurelia Download Manager Setup%n%nThis will install Aurelia Download Manager on your computer.%n%nAurelia Download Manager by AditSoft Technologies Ltd delivers:%n  - 16-thread accelerated downloads with resume%n  - Universal web and media capture (YouTube, TikTok, Instagram, X and 1,700+ sites)%n  - Hardware MP3/MP4 converter powered by FFmpeg%n  - Automatic category organization for Video, Music, Documents, Programs and more%n  - SQLite download history for resumed transfers%n%nClick Next to continue.
+WelcomeLabel2=Welcome to Aurelia Download Manager.%n%nThis setup will guide you through installing Aurelia for your Windows account. Choose whether to add a desktop shortcut, start Aurelia with Windows, or enable browser capture.%n%nYour downloads and personal settings are kept separately from the program and are not removed by a routine upgrade.
 FinishedHeadingLabel=Setup Complete
-FinishedLabel=Setup has finished installing Aurelia Download Manager on your computer.%n%nAurelia Download Manager by AditSoft Technologies Ltd.
-ConfirmUninstall=Are you sure you want to completely remove Aurelia Download Manager?
+FinishedLabel=Aurelia Download Manager is ready to use.%n%nLaunch it from the Start menu, or select the launch option below to open it now.
+ConfirmUninstall=Remove Aurelia Download Manager from this computer? Your saved settings and downloaded files are preserved unless you explicitly choose to remove them.
 
 [Files]
 Source: "dist\AureliaDownloadManager\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -158,7 +158,7 @@ begin
   CancelButton := nil;
   UninstallButton := nil;
 
-  UninstallRemoveSettings := True;
+  UninstallRemoveSettings := False;
   UninstallRemoveDownloads := False;
   UninstallCancelled := False;
 
@@ -170,96 +170,100 @@ begin
     Form.Caption := 'Uninstall Aurelia Download Manager';
     Form.BorderStyle := bsDialog;
     Form.Position := poScreenCenter;
-    Form.ClientWidth := 540;
-    Form.ClientHeight := 420;
-    Form.Color := $0020120B;
+    Form.ClientWidth := ScaleX(580);
+    Form.ClientHeight := ScaleY(380);
+    Form.Font.Name := 'Segoe UI';
+    Form.Font.Size := 10;
+    Form.Color := clBtnFace;
 
     HeaderPanel := TPanel.Create(Form);
     HeaderPanel.Parent := Form;
     HeaderPanel.Left := 0;
     HeaderPanel.Top := 0;
     HeaderPanel.Width := Form.ClientWidth;
-    HeaderPanel.Height := 70;
-    HeaderPanel.Color := $00FF8800;
+    HeaderPanel.Height := ScaleY(76);
+    HeaderPanel.BevelOuter := bvNone;
+    HeaderPanel.Color := $00EB6325;
 
     TitleLabel := TNewStaticText.Create(Form);
     TitleLabel.Parent := HeaderPanel;
-    TitleLabel.Left := 20;
-    TitleLabel.Top := 12;
-    TitleLabel.Width := Form.ClientWidth - 40;
-    TitleLabel.Height := 24;
+    TitleLabel.Left := ScaleX(24);
+    TitleLabel.Top := ScaleY(12);
+    TitleLabel.Width := Form.ClientWidth - ScaleX(48);
+    TitleLabel.Height := ScaleY(26);
     TitleLabel.Caption := 'Uninstall Aurelia Download Manager';
     TitleLabel.Font.Color := clWhite;
     TitleLabel.Font.Style := [fsBold];
-    TitleLabel.Font.Size := 13;
+    TitleLabel.Font.Size := 14;
 
     SubLabel := TNewStaticText.Create(Form);
     SubLabel.Parent := HeaderPanel;
-    SubLabel.Left := 20;
-    SubLabel.Top := 42;
-    SubLabel.Width := Form.ClientWidth - 40;
-    SubLabel.Height := 18;
-    SubLabel.Caption := 'AditSoft Technologies Ltd  •  Choose what you would like to remove';
-    SubLabel.Font.Color := $00F8BD38;
+    SubLabel.Left := ScaleX(24);
+    SubLabel.Top := ScaleY(43);
+    SubLabel.Width := Form.ClientWidth - ScaleX(48);
+    SubLabel.Height := ScaleY(20);
+    SubLabel.Caption := 'AditSoft Technologies Ltd.  |  Removal options';
+    SubLabel.Font.Color := clWhite;
     SubLabel.Font.Size := 9;
 
     BodyPanel := TPanel.Create(Form);
     BodyPanel.Parent := Form;
     BodyPanel.Left := 0;
-    BodyPanel.Top := 70;
+    BodyPanel.Top := HeaderPanel.Height;
     BodyPanel.Width := Form.ClientWidth;
-    BodyPanel.Height := 320;
-    BodyPanel.Color := $0020120B;
+    BodyPanel.Height := Form.ClientHeight - HeaderPanel.Height;
+    BodyPanel.BevelOuter := bvNone;
+    BodyPanel.Color := clWhite;
 
     SettingsCheck := TNewCheckBox.Create(Form);
     SettingsCheck.Parent := BodyPanel;
-    SettingsCheck.Left := 24;
-    SettingsCheck.Top := 30;
-    SettingsCheck.Width := Form.ClientWidth - 48;
-    SettingsCheck.Height := 24;
-    SettingsCheck.Caption := 'Remove application settings, history database, and cache';
-    SettingsCheck.Checked := True;
-    SettingsCheck.Font.Color := clWhite;
+    SettingsCheck.Left := ScaleX(24);
+    SettingsCheck.Top := ScaleY(24);
+    SettingsCheck.Width := Form.ClientWidth - ScaleX(48);
+    SettingsCheck.Height := ScaleY(38);
+    SettingsCheck.Caption := 'Also remove saved settings, download history, and cache';
+    SettingsCheck.Checked := False;
+    SettingsCheck.Font.Color := clWindowText;
     SettingsCheck.Font.Size := 10;
 
     DownloadsCheck := TNewCheckBox.Create(Form);
     DownloadsCheck.Parent := BodyPanel;
-    DownloadsCheck.Left := 24;
-    DownloadsCheck.Top := 70;
-    DownloadsCheck.Width := Form.ClientWidth - 48;
-    DownloadsCheck.Height := 24;
-    DownloadsCheck.Caption := 'Do you want to delete the Aurelia Download Manager category folders';
+    DownloadsCheck.Left := ScaleX(24);
+    DownloadsCheck.Top := ScaleY(74);
+    DownloadsCheck.Width := Form.ClientWidth - ScaleX(48);
+    DownloadsCheck.Height := ScaleY(40);
+    DownloadsCheck.Caption := 'Also delete downloaded files in the Aurelia Downloads folder';
     DownloadsCheck.Checked := False;
-    DownloadsCheck.Font.Color := clWhite;
+    DownloadsCheck.Font.Color := clWindowText;
     DownloadsCheck.Font.Size := 10;
 
     NoteLabel := TNewStaticText.Create(Form);
     NoteLabel.Parent := BodyPanel;
-    NoteLabel.Left := 44;
-    NoteLabel.Top := 100;
-    NoteLabel.Width := Form.ClientWidth - 72;
-    NoteLabel.Height := 40;
-    NoteLabel.Caption := 'Leave unchecked to keep all your downloaded videos, music, and files safe.';
-    NoteLabel.Font.Color := $00F8BD38;
+    NoteLabel.Left := ScaleX(44);
+    NoteLabel.Top := ScaleY(120);
+    NoteLabel.Width := Form.ClientWidth - ScaleX(68);
+    NoteLabel.Height := ScaleY(64);
+    NoteLabel.Caption := 'Both options are off by default. Downloaded files are always kept unless you opt in; deleting them requires a separate confirmation.';
+    NoteLabel.Font.Color := clGray;
     NoteLabel.Font.Size := 9;
     NoteLabel.WordWrap := True;
 
     CancelButton := TNewButton.Create(Form);
     CancelButton.Parent := Form;
-    CancelButton.Width := 100;
-    CancelButton.Height := 32;
-    CancelButton.Left := Form.ClientWidth - 100 - 16;
-    CancelButton.Top := Form.ClientHeight - 52;
+    CancelButton.Width := ScaleX(100);
+    CancelButton.Height := ScaleY(36);
+    CancelButton.Left := Form.ClientWidth - CancelButton.Width - ScaleX(20);
+    CancelButton.Top := Form.ClientHeight - CancelButton.Height - ScaleY(16);
     CancelButton.Caption := 'Cancel';
     CancelButton.ModalResult := mrCancel;
 
     UninstallButton := TNewButton.Create(Form);
     UninstallButton.Parent := Form;
-    UninstallButton.Width := 120;
-    UninstallButton.Height := 32;
-    UninstallButton.Left := Form.ClientWidth - 120 - 120 - 16;
-    UninstallButton.Top := Form.ClientHeight - 52;
-    UninstallButton.Caption := 'Uninstall Now';
+    UninstallButton.Width := ScaleX(120);
+    UninstallButton.Height := ScaleY(36);
+    UninstallButton.Left := CancelButton.Left - UninstallButton.Width - ScaleX(12);
+    UninstallButton.Top := CancelButton.Top;
+    UninstallButton.Caption := 'Uninstall';
     UninstallButton.Default := True;
     UninstallButton.ModalResult := mrOk;
 
@@ -295,6 +299,12 @@ begin
   UninstallCancelled := False;
   if not UninstallSilent() then
     ShowUninstallOptions();
+
+  if UninstallCancelled then
+  begin
+    Result := False;
+    Exit;
+  end;
 
   StopProcess('AureliaDownloadManager.exe', False);
   StopProcess('AureliaBrowserService.exe', False);
