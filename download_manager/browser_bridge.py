@@ -64,6 +64,7 @@ class BrowserCaptureServer:
         token: str | None = None,
         allowed_origins: tuple[str, ...] = (),
         on_probe: Callable[[str], dict[str, object]] | None = None,
+        on_open_app: Callable[[], bool] | None = None,
     ):
         self.on_url = on_url
         self.host = host
@@ -71,6 +72,7 @@ class BrowserCaptureServer:
         self.token = token if token is not None else secrets.token_urlsafe(32)
         self.allowed_origins = allowed_origins
         self.on_probe = on_probe
+        self.on_open_app = on_open_app
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -112,6 +114,7 @@ class BrowserCaptureServer:
         request_allowed = self._is_request_allowed
         cors_origin = self._cors_origin
         probe = self.on_probe
+        open_app = self.on_open_app
 
         def _authorized(handler: BaseHTTPRequestHandler) -> bool:
             if not request_allowed(handler):
@@ -168,6 +171,27 @@ class BrowserCaptureServer:
                 self._respond(404, {"error": "not found"})
 
             def do_POST(self) -> None:
+                if self.path == "/open_app":
+                    if not _authorized(self):
+                        return
+                    if open_app is None:
+                        self._respond(501, {"error": "desktop app launcher is not available"})
+                        return
+                    try:
+                        _read_payload(self)
+                    except (ValueError, TypeError, json.JSONDecodeError):
+                        self._respond(400, {"error": "invalid open-app payload"})
+                        return
+                    try:
+                        if not open_app():
+                            self._respond(503, {"error": "desktop app could not be started"})
+                            return
+                    except OSError:
+                        self._respond(503, {"error": "desktop app could not be started"})
+                        return
+                    self._respond(202, {"status": "opening"})
+                    return
+
                 if self.path == "/capture/state":
                     if not _authorized(self):
                         return

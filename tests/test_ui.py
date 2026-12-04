@@ -1620,6 +1620,10 @@ class QueueFilterTests(unittest.TestCase):
         self.assertEqual(self.window.queue_list.count(), 2)
 
     def test_view_toggle_keeps_light_mode_and_persists_it(self):
+        # Start from dark so checking the action is a real state change; the
+        # default theme is light, which would make setChecked(True) a no-op and
+        # emit no toggled signal.
+        self.window._apply_theme_mode("dark")
         with patch.object(self.window.config_manager, "save") as save_config:
             self.window._theme_action.setChecked(True)
             self.assertEqual(current_theme(), "light")

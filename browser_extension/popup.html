@@ -18,20 +18,20 @@
         </span>
         <span class="brand-name">Aurelia Download Capture</span>
       </div>
-      <span class="pill" id="status">
+      <span class="pill" id="status" role="status">
         <span class="dot" id="dot" data-state="idle"></span>
         <span id="status-text">Checking</span>
       </span>
     </header>
 
-    <p id="state" class="state">Checking status...</p>
+    <p id="state" class="state" role="status">Checking status...</p>
 
     <div class="detected" id="detected" hidden>
       <span class="detected-count" id="detected-count">0</span>
       <span class="detected-label">media players on this page</span>
     </div>
 
-    <section class="streams" id="streams" hidden aria-live="polite">
+    <section class="streams" id="streams" hidden>
       <h2>Detected media streams</h2>
       <div class="stream-list" id="stream-list"></div>
     </section>
@@ -39,17 +39,27 @@
     <section class="card">
       <div class="toggle-row">
         <div class="toggle-text">
-          <span class="toggle-title">Auto-Capture Downloads</span>
+          <span class="toggle-title" id="auto-capture-title">Auto-Capture Downloads</span>
           <span class="toggle-sub">Send new media to Aurelia automatically</span>
         </div>
-        <button id="toggle" class="switch" type="button" aria-pressed="false">Enable</button>
+        <div class="toggle-control">
+          <button id="toggle" class="switch" type="button" disabled aria-labelledby="auto-capture-title auto-capture-label" aria-busy="true" aria-describedby="toggle-state">
+            <span id="auto-capture-label">Capture</span>
+          </button>
+          <span id="toggle-state" class="switch-state">Loading…</span>
+        </div>
       </div>
       <div class="toggle-row">
         <div class="toggle-text">
-          <span class="toggle-title">Floating Video Grabber</span>
+          <span class="toggle-title" id="grabber-title">Floating Video Grabber</span>
           <span class="toggle-sub">Show the download pill over web players</span>
         </div>
-        <button id="toggle-grabber" class="switch" type="button" aria-pressed="true">On</button>
+        <div class="toggle-control">
+          <button id="toggle-grabber" class="switch" type="button" disabled aria-labelledby="grabber-title grabber-button-label" aria-busy="true" aria-describedby="grabber-state">
+            <span id="grabber-button-label">Grabber</span>
+          </button>
+          <span id="grabber-state" class="switch-state">Loading…</span>
+        </div>
       </div>
     </section>
 
@@ -58,7 +68,7 @@
       <button id="launch-app" class="primary" type="button">Open Desktop App</button>
     </div>
 
-    <p id="result" class="result" aria-live="polite"></p>
+    <p id="result" class="result" aria-hidden="true"></p>
   </main>
   <script src="popup.js"></script>
 </body>

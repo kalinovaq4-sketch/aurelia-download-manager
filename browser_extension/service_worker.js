@@ -61,6 +61,10 @@ function getStoredMediaStreams(tabId) {
   const key = `${MEDIA_STREAMS_KEY}${tabId}`;
   return new Promise((resolve) => {
     mediaStorage.get({ [key]: [] }, (stored) => {
+      if (chrome.runtime.lastError || !stored) {
+        resolve([]);
+        return;
+      }
       resolve(Array.isArray(stored[key]) ? stored[key] : []);
     });
   });
@@ -72,20 +76,38 @@ function clearMediaStreams(tabId) {
     if (candidate.tabId === tabId) pendingMediaRequests.delete(requestId);
   }
   const key = `${MEDIA_STREAMS_KEY}${tabId}`;
-  mediaStorage.remove(key, () => {});
-  if (chrome.action && chrome.action.setBadgeText) chrome.action.setBadgeText({ text: "" });
-  if (chrome.tabs && chrome.tabs.sendMessage) {
-    chrome.tabs.sendMessage(tabId, { type: "AURELIA_MEDIA_STREAMS", streams: [] }, () => {});
-  }
+  mediaStorage.remove(key, () => {
+    void chrome.runtime.lastError;
+  });
+  setStreamBadge(tabId, "");
 }
 
 function clearAllMediaStreams() {
   pendingMediaRequests.clear();
   tabPages.clear();
-  if (mediaStorage === chrome.storage.local) return;
+  setBadge("");
+  if (chrome.tabs && chrome.tabs.query) {
+    chrome.tabs.query({}, (tabs) => {
+      if (chrome.runtime.lastError) {
+        void chrome.runtime.lastError;
+        return;
+      }
+      for (const tab of tabs || []) {
+        if (Number.isInteger(tab.id) && tab.id >= 0) setStreamBadge(tab.id, "");
+      }
+    });
+  }
   mediaStorage.get(null, (stored) => {
+    if (chrome.runtime.lastError) {
+      void chrome.runtime.lastError;
+      return;
+    }
     const keys = Object.keys(stored || {}).filter((key) => key.startsWith(MEDIA_STREAMS_KEY));
-    if (keys.length) mediaStorage.remove(keys, () => {});
+    if (keys.length) {
+      mediaStorage.remove(keys, () => {
+        void chrome.runtime.lastError;
+      });
+    }
   });
 }
 
@@ -108,17 +130,12 @@ async function saveMediaStream(candidate, mimeType, size) {
   streams.unshift(stream);
   streams.length = Math.min(streams.length, MAX_MEDIA_STREAMS_PER_TAB);
   const key = `${MEDIA_STREAMS_KEY}${candidate.tabId}`;
-  await new Promise((resolve) => mediaStorage.set({ [key]: streams }, resolve));
-  if (chrome.action && chrome.action.setBadgeText) {
-    chrome.action.setBadgeText({ text: String(streams.length) });
-  }
-  if (chrome.tabs && chrome.tabs.sendMessage) {
-    chrome.tabs.sendMessage(
-      candidate.tabId,
-      { type: "AURELIA_MEDIA_STREAMS", streams },
-      () => {},
-    );
-  }
+  await new Promise((resolve, reject) => mediaStorage.set({ [key]: streams }, () => {
+    const error = chrome.runtime.lastError;
+    if (error) reject(new Error(error.message));
+    else resolve();
+  }));
+  setStreamBadge(candidate.tabId, String(streams.length));
 }
 
 function onMediaRequest(details) {
@@ -153,7 +170,9 @@ function onMediaResponse(details) {
   const rawSize = headerValue(details.responseHeaders, "content-length");
   const size = Number.parseInt(rawSize, 10) || 0;
   if (!isPlaylist && size > 0 && size < 100 * 1024) return;
-  void saveMediaStream(candidate, mimeType, size);
+  void saveMediaStream(candidate, mimeType, size).catch((error) => {
+    console.warn("Aurelia could not store a detected media stream.", error);
+  });
 }
 
 if (chrome.webRequest && chrome.webRequest.onBeforeSendHeaders) {
@@ -199,8 +218,8 @@ function openOnboarding() {
   chrome.tabs.create({ url: chrome.runtime.getURL("onboarding.html") });
 }
 
-chrome.runtime.onInstalled.addListener(() => {
-  openOnboarding();
+chrome.runtime.onInstalled.addListener((details) => {
+  if (details && details.reason === "install") openOnboarding();
   chrome.storage.local.get({ enabled: false, capture_enabled_at: 0 }, (settings) => {
     if (!settings.enabled) {
       return;
@@ -214,7 +233,6 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 chrome.runtime.onStartup.addListener(() => {
-  openOnboarding();
   chrome.storage.local.get({ enabled: false, capture_enabled_at: 0 }, (settings) => {
     if (!settings.enabled) {
       return;
@@ -342,9 +360,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     getStoredMediaStreams(tabId).then((streams) => {
       const remaining = streams.filter((stream) => stream.id !== message.streamId);
       mediaStorage.set({ [key]: remaining }, () => {
-        if (chrome.action && chrome.action.setBadgeText) {
-          chrome.action.setBadgeText({ text: remaining.length ? String(remaining.length) : "" });
+        const error = chrome.runtime.lastError;
+        if (error) {
+          sendResponse({ ok: false, error: "Could not remove the media stream." });
+          return;
         }
+        setStreamBadge(tabId, remaining.length ? String(remaining.length) : "");
         sendResponse({ ok: true, count: remaining.length });
       });
     });
@@ -396,9 +417,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   if (message.type === "AURELIA_STATUS") {
-    fetch(`${BRIDGE_ORIGIN}/health`)
+    fetch(`${BRIDGE_ORIGIN}/health`, { cache: "no-store" })
       .then((response) => sendResponse({ ok: response.ok }))
       .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (message.type === "AURELIA_OPEN_APP") {
+    bridgeRequest("/open_app", {})
+      .then(() => sendResponse({ ok: true }))
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
   }
 
@@ -430,6 +458,14 @@ function setBadge(text) {
   chrome.action.setBadgeText({ text });
   if (chrome.action.setBadgeBackgroundColor) {
     chrome.action.setBadgeBackgroundColor({ color: "#c2410c" });
+  }
+}
+
+function setStreamBadge(tabId, text) {
+  if (!chrome.action || !chrome.action.setBadgeText) return;
+  chrome.action.setBadgeText({ text, tabId });
+  if (chrome.action.setBadgeBackgroundColor) {
+    chrome.action.setBadgeBackgroundColor({ color: "#c2410c", tabId });
   }
 }
 

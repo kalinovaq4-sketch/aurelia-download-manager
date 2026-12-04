@@ -292,6 +292,15 @@ class DownloadPopup(QDialog):
         self.open_folder_button.clicked.connect(self.open_folder_requested.emit)
         completion_layout.addWidget(self.open_folder_button)
 
+        self.close_completed_button = QPushButton(tr("popup.close"))
+        self.close_completed_button.setObjectName("secondary")
+        self.close_completed_button.setIcon(QIcon(asset_path("close.svg")))
+        self.close_completed_button.setMinimumWidth(scale(96))
+        self.close_completed_button.setToolTip(tr("popup.close"))
+        self.close_completed_button.setAccessibleName(tr("popup.close"))
+        self.close_completed_button.clicked.connect(self._dismiss)
+        completion_layout.addWidget(self.close_completed_button)
+
         footer_layout.addWidget(self.completion_actions)
         footer_layout.addStretch(1)
 

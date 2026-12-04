@@ -1,0 +1,17 @@
+{
+  "skill": "keyboard-navigator",
+  "scope": [
+    "browser_extension/popup.html",
+    "browser_extension/popup.js",
+    "browser_extension/popup.css"
+  ],
+  "findings": [],
+  "passed": [
+    "Refresh sequence checks discard stale responses, and accepted refreshes filter URLs of successfully queued streams, preventing an older refresh from restoring one.",
+    "While a queue request is pending, rerendered stream actions retain their pending label and disabled state. On completion, focus moves to the next action only if it was still on the completed action; failures re-enable the action and announce the result.",
+    "Buttons have a visible keyboard focus style."
+  ],
+  "notes": [
+    "Assessment was a static source review; browser keyboard interaction was not executed."
+  ]
+}

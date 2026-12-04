@@ -40,7 +40,7 @@ Usage::
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt
-from PySide6.QtWidgets import QGraphicsOpacityEffect, QPushButton, QWidget
+from PySide6.QtWidgets import QPushButton, QWidget
 
 from download_manager.ui.theme import (
     DURATION_NORMAL,

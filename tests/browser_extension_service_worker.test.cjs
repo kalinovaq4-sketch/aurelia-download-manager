@@ -21,6 +21,7 @@ function loadServiceWorker({ fetchImpl, initialStorage = {} }) {
   const tabs = [];
   const cancelled = [];
   const badges = [];
+  const badgeUpdates = [];
   const listeners = {};
   const sessionStorage = {};
   const tabMessages = [];
@@ -70,11 +71,15 @@ function loadServiceWorker({ fetchImpl, initialStorage = {} }) {
       },
     },
     action: {
-      setBadgeText: (details) => badges.push(details.text),
+      setBadgeText: (details) => {
+        badges.push(details.text);
+        badgeUpdates.push(details);
+      },
       setBadgeBackgroundColor: () => {},
     },
     tabs: {
       create: (tab) => tabs.push(tab),
+      query: (_query, callback) => callback([]),
       sendMessage: (tabId, message, callback) => {
         tabMessages.push({ tabId, message });
         if (callback) callback();
@@ -102,7 +107,17 @@ function loadServiceWorker({ fetchImpl, initialStorage = {} }) {
 
   vm.runInNewContext(source, { chrome, fetch, encodeURIComponent, URL });
 
-  return { listeners, requests, storage, sessionStorage, tabs, tabMessages, cancelled, badges };
+  return {
+    listeners,
+    requests,
+    storage,
+    sessionStorage,
+    tabs,
+    tabMessages,
+    cancelled,
+    badges,
+    badgeUpdates,
+  };
 }
 
 /** Wait until *predicate* holds, so promise chains in the worker settle. */
@@ -124,6 +139,31 @@ function sendMessage(listener, message) {
     if (!asynchronous) resolve(undefined);
   });
 }
+
+test("opens the desktop app through the authenticated bridge", async () => {
+  const { listeners, requests } = loadServiceWorker({
+    initialStorage: { token: "bridge-secret" },
+    fetchImpl: async () => jsonResponse({ status: "opening" }, 202),
+  });
+
+  const response = await sendMessage(listeners.onMessage, { type: "AURELIA_OPEN_APP" });
+
+  assert.deepEqual(JSON.parse(JSON.stringify(response)), { ok: true });
+  assert.equal(requests[0].url, "http://127.0.0.1:8765/open_app");
+  assert.equal(requests[0].options.body, "{}");
+});
+
+test("opens onboarding only for a new installation, not every browser startup", () => {
+  const { listeners, tabs } = loadServiceWorker({ fetchImpl: async () => jsonResponse({}) });
+
+  listeners.onStartup();
+  listeners.onInstalled({ reason: "update" });
+  assert.equal(tabs.length, 0);
+
+  listeners.onInstalled({ reason: "install" });
+  assert.equal(tabs.length, 1);
+  assert.equal(tabs[0].url, "chrome-extension://test/onboarding.html");
+});
 
 test("probes, captures, and batches through the authenticated bridge", async () => {
   const { listeners, requests } = loadServiceWorker({
@@ -203,7 +243,7 @@ test("rejects format metadata tagged for another request", async () => {
 });
 
 test("detects active-tab media responses without storing cookies or authorization", async () => {
-  const { listeners, sessionStorage, tabMessages } = loadServiceWorker({
+  const { listeners, sessionStorage, tabMessages, badgeUpdates } = loadServiceWorker({
     initialStorage: { enabled: true },
     fetchImpl: async () => jsonResponse({}),
   });
@@ -251,7 +291,21 @@ test("detects active-tab media responses without storing cookies or authorizatio
   assert.equal(stream.userAgent, "Test Browser");
   assert.equal("cookie" in stream, false);
   assert.equal("authorization" in stream, false);
-  assert.equal(tabMessages.at(-1).message.streams.length, 1);
+  assert.equal(tabMessages.length, 0, "stored stream changes are consumed by the popup");
+  assert.equal(badgeUpdates.at(-1).tabId, 8);
+});
+
+test("disabling capture clears session-stored streams and their badges", () => {
+  const { listeners, sessionStorage, badges } = loadServiceWorker({
+    initialStorage: { enabled: true },
+    fetchImpl: async () => jsonResponse({}),
+  });
+  sessionStorage.media_streams_12 = [{ id: "stream-1" }];
+
+  listeners.storageChanged({ enabled: { newValue: false } }, "local");
+
+  assert.equal(sessionStorage.media_streams_12, undefined);
+  assert.equal(badges.at(-1), "");
 });
 
 test("ignores tiny files and clears streams and pending responses on tab navigation", async () => {

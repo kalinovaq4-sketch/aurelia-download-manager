@@ -107,7 +107,10 @@ body {
   transition: background 140ms ease, transform 140ms ease;
 }
 .stream-download:hover { background: var(--azure-2); transform: translateY(-1px); }
+.stream-download[aria-disabled="true"] { opacity: 0.72; cursor: progress; transform: none; }
 .stream-download:disabled { background: #334155; color: var(--muted); cursor: default; transform: none; }
+
+button:focus-visible { outline: 2px solid var(--azure-2); outline-offset: 2px; }
 
 /* ---------- Toggle card ---------- */
 .card {
@@ -123,6 +126,8 @@ body {
 .toggle-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .toggle-title { font-size: 13px; font-weight: 600; color: var(--text); }
 .toggle-sub { font-size: 11.5px; color: var(--muted); }
+.toggle-control { display: flex; align-items: center; gap: 6px; flex: none; }
+.switch-state { min-width: 28px; color: var(--muted); font-size: 11.5px; font-weight: 700; }
 
 .switch {
   flex: none; min-width: 64px; border: 1px solid var(--border); border-radius: 999px;
@@ -154,3 +159,12 @@ button.secondary:hover { border-color: var(--azure); color: var(--azure-2); }
 
 .result { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
 .result[data-tone="error"] { color: var(--err); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

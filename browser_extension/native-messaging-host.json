@@ -1,9 +1,0 @@
-{
-  "name": "com.aditsoft.aurelia",
-  "description": "Aurelia Download Manager Native Messaging Host",
-  "path": "{app}\\AureliaBrowserService.exe",
-  "type": "stdio",
-  "allowed_origins": [
-    "chrome-extension://*"
-  ]
-}

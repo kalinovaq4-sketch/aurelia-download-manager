@@ -116,6 +116,19 @@ class BindRetryTests(unittest.TestCase):
         start.assert_not_called()
 
 
+class OpenDesktopAppTests(unittest.TestCase):
+    def test_launches_the_application_module_in_development(self):
+        with (
+            patch.object(browser_service.sys, "frozen", False, create=True),
+            patch.object(browser_service.subprocess, "Popen") as popen,
+        ):
+            self.assertTrue(browser_service.open_desktop_app())
+
+        command = popen.call_args.args[0]
+        self.assertEqual(command, [browser_service.sys.executable, "-m", "download_manager"])
+        self.assertEqual(popen.call_args.kwargs["stdin"], browser_service.subprocess.DEVNULL)
+
+
 class WatchdogTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

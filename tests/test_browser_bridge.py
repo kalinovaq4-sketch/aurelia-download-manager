@@ -151,6 +151,34 @@ class BrowserCaptureServerTests(unittest.TestCase):
         finally:
             bridge.stop()
 
+    def test_open_app_endpoint_calls_launcher_and_returns_opening(self):
+        launches = []
+        bridge = BrowserCaptureServer(
+            port=0,
+            token=TEST_TOKEN,
+            on_open_app=lambda: launches.append(True) or True,
+        )
+        bridge.start()
+        try:
+            port = bridge._server.server_port  # type: ignore[union-attr]
+            with self._post(port, b"{}", path="/open_app") as response:
+                self.assertEqual(response.status, 202)
+                self.assertEqual(json.loads(response.read()), {"status": "opening"})
+            self.assertEqual(launches, [True])
+        finally:
+            bridge.stop()
+
+    def test_open_app_endpoint_reports_launcher_failure(self):
+        bridge = BrowserCaptureServer(port=0, token=TEST_TOKEN, on_open_app=lambda: False)
+        bridge.start()
+        try:
+            port = bridge._server.server_port  # type: ignore[union-attr]
+            with self.assertRaises(HTTPError) as ctx:
+                self._post(port, b"{}", path="/open_app")
+            self.assertEqual(ctx.exception.code, 503)
+        finally:
+            bridge.stop()
+
     def test_extension_preflight_allows_capture_method_and_headers(self):
         bridge = BrowserCaptureServer(lambda url, fmt=None: None, port=0, token=TEST_TOKEN)
         bridge.start()

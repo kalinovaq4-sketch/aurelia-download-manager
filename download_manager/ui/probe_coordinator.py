@@ -29,15 +29,14 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlencode, urlsplit
 
-from PySide6.QtCore import QEasingCurve, QObject, QPropertyAnimation
-from PySide6.QtWidgets import QDialog, QGraphicsBlurEffect, QGraphicsEffect
+from PySide6.QtCore import QObject
+from PySide6.QtWidgets import QDialog
 
 from download_manager.categories import category_directory, category_for_url
 from download_manager.download_manager import DownloadManager
 from download_manager.filename import filename_from_url, sanitize_filename
 from download_manager.i18n import tr
 from download_manager.ui.format_dialog import FormatProbingDialog
-from download_manager.ui.theme import scale
 
 logger = logging.getLogger(__name__)
 

@@ -59,6 +59,7 @@ class BridgeCoordinator(QObject):
         window._bridge_misses = 0
         self._bridge_check_lock = threading.Lock()
         self._dialog_watcher: QFileSystemWatcher | None = None
+        self.install_dialog_watcher()
 
     @staticmethod
     def dialog_dir() -> Path:
@@ -203,6 +204,7 @@ class BridgeCoordinator(QObject):
             convert_quality = str(getattr(capture, "convert_quality", "") or "")
             media_format = str(getattr(capture, "media_format", "") or "")
             request_headers = getattr(capture, "request_headers", None)
+            app_is_backgrounded = window.isMinimized() or not window.isVisible()
 
             proceed, duplicate_destination, allow_duplicate = window._duplicate_preflight(
                 capture_url,
@@ -236,7 +238,7 @@ class BridgeCoordinator(QObject):
                     media_format=media_format,
                     convert_profile=convert_profile,
                     convert_quality=convert_quality,
-                    auto_start=window._auto_start_downloads(),
+                    auto_start=window._auto_start_downloads() or app_is_backgrounded,
                     metadata={"request_headers": request_headers} if request_headers else {},
                     allow_duplicate=allow_duplicate,
                 )

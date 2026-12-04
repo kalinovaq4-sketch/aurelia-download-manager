@@ -405,8 +405,35 @@ class WindowCollectionTests(unittest.TestCase):
 
         self.window.config_manager = _StubConfig({"features.auto_start_downloads": False})
         self.drain.return_value = [CaptureRequest("https://example.com/a.mp4", "137")]
-        self.window._collect_browser_captures()
+        with (
+            patch.object(self.window, "isVisible", return_value=True),
+            patch.object(self.window, "isMinimized", return_value=False),
+        ):
+            self.window._collect_browser_captures()
         self.assertFalse(self.window.queue.items[0].auto_start)
+
+    def test_background_capture_starts_when_global_auto_start_is_off(self):
+        from download_manager.capture_inbox import CaptureRequest
+
+        self.window.config_manager = _StubConfig({"features.auto_start_downloads": False})
+        self.drain.return_value = [CaptureRequest("https://example.com/background.mp4", "137")]
+        with (
+            patch.object(self.window, "isVisible", return_value=True),
+            patch.object(self.window, "isMinimized", return_value=True),
+        ):
+            self.window._collect_browser_captures()
+
+        self.assertTrue(self.window.queue.items[0].auto_start)
+        self.assertEqual(self.started, [1])
+
+    def test_flagged_items_start_even_when_general_auto_start_is_off(self):
+        self.window.config_manager = _StubConfig({"features.auto_start_downloads": False})
+        self.window.queue.add_url("https://example.com/flagged.zip", auto_start=True)
+        with patch("download_manager.ui.main_window.threading.Thread") as thread_cls:
+            type(self.window)._start_auto_items(self.window)
+
+        thread_cls.assert_called_once()
+        thread_cls.return_value.start.assert_called_once_with()
 
     def test_the_latest_capture_is_the_one_the_panel_follows(self):
         from download_manager.capture_inbox import CaptureRequest

@@ -1,0 +1,19 @@
+{
+  "skill": "aria-specialist",
+  "scope": [
+    "browser_extension/popup.html",
+    "browser_extension/popup.js",
+    "browser_extension/popup.css"
+  ],
+  "findings": [],
+  "passed": [
+    "Toggle names remain stable and include both the setting title and visible button label.",
+    "Toggle controls start natively disabled with a Loading description; they are enabled only after a successful settings read.",
+    "Unavailable settings remove aria-pressed, keep the controls disabled, retain the unavailable description, and prevent writes.",
+    "Settings reset/removal is re-read using defaults, and aria-pressed follows confirmed persisted values.",
+    "Connection, settings, media-list, pending-action, success, and error messages use status regions without duplicate media live regions."
+  ],
+  "notes": [
+    "Static source review only; browser and assistive-technology runtime behavior was not exercised."
+  ]
+}

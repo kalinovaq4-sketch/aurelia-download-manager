@@ -50,10 +50,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Create a Desktop shortcut"; GroupDescription: "Additional options:"; Flags: checkedonce
 Name: "startup"; Description: "Start Aurelia Download Manager silently in the System Tray when Windows starts"; GroupDescription: "Additional options:"; Flags: checkedonce
-Name: "browserhost"; Description: "Register Browser Auto-Capture Native Messaging Host"; GroupDescription: "Browser integration:"; Flags: unchecked; Check: NativeHostAvailable
 
 [Messages]
-WelcomeLabel2=Welcome to Aurelia Download Manager.%n%nThis setup will guide you through installing Aurelia for your Windows account. Choose whether to add a desktop shortcut, start Aurelia with Windows, or enable browser capture.%n%nYour downloads and personal settings are kept separately from the program and are not removed by a routine upgrade.
+WelcomeLabel2=Welcome to Aurelia Download Manager.%n%nThis setup will guide you through installing Aurelia for your Windows account. Choose whether to add a desktop shortcut or start Aurelia with Windows.%n%nYour downloads and personal settings are kept separately from the program and are not removed by a routine upgrade.
 FinishedHeadingLabel=Setup Complete
 FinishedLabel=Aurelia Download Manager is ready to use.%n%nLaunch it from the Start menu, or select the launch option below to open it now.
 ConfirmUninstall=Remove Aurelia Download Manager from this computer? Your saved settings and downloaded files are preserved unless you explicitly choose to remove them.
@@ -69,8 +68,8 @@ Name: "{userdesktop}\Aurelia Download Manager"; Filename: "{app}\{#MyAppExeName}
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "AureliaDownloadManager"; ValueData: """{app}\{#MyAppExeName}"" --minimized"; Tasks: startup; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\Google\Chrome\NativeMessagingHosts\com.aditsoft.aurelia"; ValueType: string; ValueData: "{app}\browser_extension\native-messaging-host.json"; Tasks: browserhost; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Microsoft\Edge\NativeMessagingHosts\com.aditsoft.aurelia"; ValueType: string; ValueData: "{app}\browser_extension\native-messaging-host.json"; Tasks: browserhost; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Google\Chrome\NativeMessagingHosts\com.aditsoft.aurelia"; Flags: deletekey
+Root: HKCU; Subkey: "Software\Microsoft\Edge\NativeMessagingHosts\com.aditsoft.aurelia"; Flags: deletekey
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Aurelia Download Manager"; Flags: postinstall nowait skipifsilent
@@ -81,37 +80,6 @@ Type: files; Name: "{app}\*.log"
 Type: filesandordirs; Name: "{app}\__pycache__"
 
 [Code]
-function NativeHostAvailable: Boolean;
-var
-  ManifestPath: String;
-  HostPath: String;
-begin
-  ManifestPath := ExpandConstant('{app}\browser_extension\native-messaging-host.json');
-  HostPath := ExpandConstant('{app}\AureliaBrowserService.exe');
-  Result := (ManifestPath <> '') and (HostPath <> '') and
-    FileExists(ManifestPath) and FileExists(HostPath);
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
-var
-  ManifestFile: String;
-  ManifestText: String;
-begin
-  if CurStep <> ssPostInstall then
-    Exit;
-  ManifestFile := ExpandConstant('{app}\browser_extension\native-messaging-host.json');
-  ManifestText := '{' + #13#10 +
-    '  "name": "com.aditsoft.aurelia",' + #13#10 +
-    '  "description": "Aurelia Download Manager Native Messaging Host",' + #13#10 +
-    '  "path": "' + ExpandConstant('{app}') + '\AureliaBrowserService.exe",' + #13#10 +
-    '  "type": "stdio",' + #13#10 +
-    '  "allowed_origins": [' + #13#10 +
-    '    "chrome-extension://*"' + #13#10 +
-    '  ]' + #13#10 +
-    '}' + #13#10;
-  SaveStringToFile(ManifestFile, ManifestText, False);
-end;
-
 procedure StopProcess(const ImageName: String; Force: Boolean);
 var
   TaskkillPath: String;

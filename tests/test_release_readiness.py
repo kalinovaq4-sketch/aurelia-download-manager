@@ -427,7 +427,7 @@ class InstallerBuildTests(unittest.TestCase):
             "DefaultDirName={autopf}\\Aurelia Download Manager",
             "DefaultGroupName=Aurelia Download Manager",
             "WizardStyle=modern",
-            "WizardSizePercent=115,115",
+            "WizardSizePercent=100,100",
             "DisableWelcomePage=no",
             "LicenseFile=LICENSE.txt",
             "CloseApplications=yes",
@@ -436,7 +436,6 @@ class InstallerBuildTests(unittest.TestCase):
             "PrivilegesRequiredOverridesAllowed=dialog",
             'Name: "desktopicon"',
             'Name: "startup"',
-            'Name: "browserhost"',
             'ValueData: """{app}\\{#MyAppExeName}"" --minimized"',
             'Source: "dist\\AureliaDownloadManager\\*"',
             'Source: "LICENSE.txt"',
@@ -447,7 +446,7 @@ class InstallerBuildTests(unittest.TestCase):
             "StopProcess('AureliaDownloadManager.exe', False)",
             "CurUninstallStepChanged(CurUninstallStep: TUninstallStep)",
             "CurUninstallStep <> usUninstall",
-            "SQLite download history",
+            "download history, and cache",
             'Type: files; Name: "{app}\\*.log"',
             'Type: filesandordirs; Name: "{app}\\__pycache__"',
         )
@@ -455,6 +454,14 @@ class InstallerBuildTests(unittest.TestCase):
         self.assertIn("{userprofile}\\Downloads\\Aurelia Download Manager", script)
         self.assertNotIn("DelTree(ExpandConstant('{userprofile}\\Downloads'),", script)
         self.assertNotIn("DelTree(ExpandConstant('{userdocs}\\Downloads'),", script)
+
+    def test_browser_extension_does_not_request_unused_permissions(self):
+        manifest = json.loads((ROOT / "browser_extension" / "manifest.json").read_text("utf-8"))
+        self.assertNotIn("cookies", manifest["permissions"])
+        self.assertNotIn("nativeMessaging", manifest["permissions"])
+        script = (ROOT / "setup.iss").read_text("utf-8")
+        self.assertNotIn("browserhost", script)
+        self.assertIn('NativeMessagingHosts\\com.aditsoft.aurelia"; Flags: deletekey', script)
 
     def test_uninstaller_stops_running_app_before_touching_files(self):
         script = (ROOT / "setup.iss").read_text("utf-8")

@@ -23,8 +23,11 @@
 from __future__ import annotations
 
 import logging
+import subprocess
+import sys
 import threading
 from collections.abc import Callable
+from pathlib import Path
 
 from .auto_start import AutoStartManager
 from .browser_bridge import BrowserCaptureServer
@@ -250,7 +253,11 @@ def run() -> None:
                 request_headers=request_headers,
             )
 
-    server = BrowserCaptureServer(_capture_handler, on_probe=probe)
+    server = BrowserCaptureServer(
+        _capture_handler,
+        on_probe=probe,
+        on_open_app=open_desktop_app,
+    )
     shutdown = threading.Event()
     _bind_when_possible(server, shutdown)
 
@@ -262,6 +269,30 @@ def run() -> None:
         pass
     finally:
         server.stop()
+
+
+def open_desktop_app() -> bool:
+    """Launch Aurelia or activate its existing single instance."""
+    if getattr(sys, "frozen", False):
+        executable = Path(sys.executable).resolve().with_name("AureliaDownloadManager.exe")
+        if not executable.is_file():
+            raise FileNotFoundError(f"Aurelia was not found at {executable}")
+        command = [str(executable)]
+        working_directory = str(executable.parent)
+    else:
+        command = [sys.executable, "-m", "download_manager"]
+        working_directory = None
+
+    subprocess.Popen(
+        command,
+        cwd=working_directory,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    return True
 
 
 def _bind_when_possible(server: BrowserCaptureServer, shutdown: threading.Event) -> None:

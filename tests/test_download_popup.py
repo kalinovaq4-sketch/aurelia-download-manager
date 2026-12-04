@@ -36,6 +36,7 @@ import os
 import unittest
 from pathlib import Path
 from typing import Any, ClassVar, cast
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -108,6 +109,16 @@ class PopupStateTests(unittest.TestCase):
         status = DownloadStatus(url="https://example.com/a.zip", is_complete=True)
         self.popup.track(status)
         self.assertEqual(self.popup.progress.value(), 100)
+
+    def test_completed_download_has_a_footer_close_button(self):
+        dismissed = []
+        self.popup.dismissed.connect(lambda: dismissed.append(True))
+        self.popup.track(DownloadStatus(url="https://example.com/done.zip", is_complete=True))
+        self.popup.show()
+        self.assertTrue(self.popup.close_completed_button.isVisible())
+        self.popup.close_completed_button.click()
+        self.assertFalse(self.popup.isVisible())
+        self.assertEqual(dismissed, [True])
         self.assertEqual(self.popup.detail_label.text(), tr("popup.complete"))
 
     def test_conversion_is_reported_separately_from_the_transfer(self):
@@ -451,6 +462,40 @@ class WindowPopupWiringTests(unittest.TestCase):
         self.window._resume_popup_item()
         self.assertFalse(status.is_paused)
 
+    def test_browser_video_choice_reaches_confirmation_dialog(self):
+        from download_manager.capture_inbox import DialogRequest
+
+        coordinator = self.window._bridge_coordinator
+        watcher = coordinator._dialog_watcher
+        self.assertIsNotNone(watcher)
+        assert watcher is not None
+        dialog_directory = str(coordinator.dialog_dir())
+        self.assertIn(dialog_directory, watcher.directories())
+        request = DialogRequest(
+            url="https://example.com/watch?v=video",
+            title="A video",
+            media_format="137+bestaudio",
+            ext=".mp4",
+            resolution="1080p",
+            quality_label="1080p video",
+            estimated_size=1000,
+            has_video=True,
+            request_id=1,
+        )
+        with (
+            patch(
+                "download_manager.ui.bridge_coordinator.drain_dialog_requests",
+                return_value=[request],
+            ),
+            patch("download_manager.ui.bridge_coordinator.category_directory"),
+            patch.object(self.window, "_show_download_confirmation") as show_confirmation,
+        ):
+            watcher.directoryChanged.emit(dialog_directory)
+            self.app.processEvents()
+
+        show_confirmation.assert_called_once()
+        self.assertEqual(show_confirmation.call_args.kwargs["media_format"], "137+bestaudio")
+
     def test_cancel_stops_the_transfer_without_discarding_the_item(self):
         self.window._queue_url("https://example.com/cancelled.mp4", 0.0, "137")
         status = self.window.queue.items[-1]
@@ -494,6 +539,103 @@ class WindowPopupWiringTests(unittest.TestCase):
         assert popup is not None
         self.assertFalse(status.is_paused)
         self.assertNotIn(tr("popup.busy"), popup.detail_label.text())
+
+    def test_popup_start_button_runs_another_item_during_active_download(self):
+        from threading import Event
+
+        first_started = Event()
+        second_started = Event()
+        release_downloads = Event()
+
+        class _BlockingManager(_StubManager):
+            max_concurrent_downloads = 2
+
+            def download(self, url: str, **kwargs: object) -> str:
+                self.calls.append(url)
+                (first_started if "first" in url else second_started).set()
+                release_downloads.wait(timeout=5)
+                target = Path(self.output_dir) / url.rsplit("/", 1)[-1]
+                target.write_bytes(b"data")
+                return str(target)
+
+        manager = _BlockingManager()
+        manager.output_dir = self.directory.name
+        self.window.manager = cast(Any, manager)
+        first_status = self.window.queue.add_url(
+            "https://example.com/first.mp4", media_format="137", auto_start=True
+        )
+        self.window._show_download_popup(first_status)
+        self.window._start_auto_items()
+        popup = self.window._download_popup
+        assert popup is not None
+        runner = self.window._runner_thread
+        assert runner is not None
+
+        try:
+            self.assertTrue(first_started.wait(timeout=2))
+            self.window._queue_url("https://example.com/second.mp4", 0.0, "137")
+            popup.start_button.click()
+            self.assertTrue(second_started.wait(timeout=2))
+            self.assertFalse(self.window.queue.items[0].is_complete)
+        finally:
+            release_downloads.set()
+            runner.join(timeout=5)
+
+        self.assertCountEqual(
+            manager.calls,
+            ["https://example.com/first.mp4", "https://example.com/second.mp4"],
+        )
+
+    def test_popup_start_waits_for_a_slot_and_shows_feedback(self):
+        from threading import Event
+
+        first_started = Event()
+        second_started = Event()
+        release_first = Event()
+        release_second = Event()
+
+        class _BlockingManager(_StubManager):
+            max_concurrent_downloads = 1
+
+            def download(self, url: str, **kwargs: object) -> str:
+                self.calls.append(url)
+                if "first" in url:
+                    first_started.set()
+                    release_first.wait(timeout=5)
+                else:
+                    second_started.set()
+                    release_second.wait(timeout=5)
+                target = Path(self.output_dir) / url.rsplit("/", 1)[-1]
+                target.write_bytes(b"data")
+                return str(target)
+
+        manager = _BlockingManager()
+        manager.output_dir = self.directory.name
+        self.window.manager = cast(Any, manager)
+        first = self.window.queue.add_url(
+            "https://example.com/first.mp4", media_format="137", auto_start=True
+        )
+        self.window._show_download_popup(first)
+        self.window._start_auto_items()
+        runner = self.window._runner_thread
+        assert runner is not None
+
+        try:
+            self.assertTrue(first_started.wait(timeout=2))
+            self.window._queue_url("https://example.com/second.mp4", 0.0, "137")
+            popup = self.window._download_popup
+            assert popup is not None
+            popup.start_button.click()
+            self.assertIn(tr("popup.busy"), popup.detail_label.text())
+
+            release_first.set()
+            self.assertTrue(second_started.wait(timeout=2))
+            popup.refresh()
+            self.assertNotIn(tr("popup.busy"), popup.detail_label.text())
+        finally:
+            release_first.set()
+            release_second.set()
+            runner.join(timeout=5)
 
     def test_starting_another_queue_item_runs_it_before_the_first_finishes(self):
         from threading import Event

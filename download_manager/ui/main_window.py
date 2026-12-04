@@ -493,7 +493,9 @@ class DownloadWindow(QMainWindow):
 
         from download_manager.resources import resource_path
 
-        icon_path_main = resource_path("download_manager", "assets", "download-manager.svg")
+        icon_path_main = resource_path("Aurelia.ico")
+        if not icon_path_main.is_file():
+            icon_path_main = resource_path("download_manager", "assets", "download-manager.svg")
         self.setWindowIcon(QIcon(str(icon_path_main)))
         self.setWindowTitle(f"{tr('app.name')}  v{__version__}")
 
@@ -1003,6 +1005,7 @@ class DownloadWindow(QMainWindow):
         self.status_bar = QStatusBar()
         self.status_bar.setFixedHeight(scale(28))
         self.status_bar.setObjectName("statusBar")
+        self.setStatusBar(self.status_bar)
         self.total_items_label = QLabel("1 download • 0 active • 0 failed")
         self.total_items_label.setObjectName("totalItems")
         self.status_bar.addWidget(self.total_items_label)
@@ -2204,7 +2207,15 @@ class DownloadWindow(QMainWindow):
                 popup.show_message(tr("popup.no_retries_left"))
                 return
             self._render_queue()
+        waiting_for_slot = (
+            self._runner_thread is not None
+            and self._runner_thread.is_alive()
+            and sum(item.is_running for item in self.queue.items)
+            >= max(1, int(getattr(self.manager, "max_concurrent_downloads", 16)))
+        )
         self._drain_one(status)
+        if waiting_for_slot:
+            popup.show_message(tr("popup.busy"))
         popup.refresh()
 
     def _drain_one(self, status: DownloadStatus) -> None:
@@ -2483,6 +2494,8 @@ class DownloadWindow(QMainWindow):
         if self._runner_thread is not None and not self._runner_thread.is_alive():
             self._runner_thread = None
             self.status_label.setText(tr("status.ready"))
+        if self._runner_thread is None and self.queue.auto_start_items():
+            self._start_auto_items()
         for item in self._visible_items():
             row = self._row_widgets.get(id(item))
             if row is not None:
@@ -3462,11 +3475,17 @@ class DownloadWindow(QMainWindow):
                     forced_status_ids.add(forced_status_id)
                 forced_ready = [item for item in all_ready if id(item) in forced_status_ids]
                 ready = forced_ready if forced_status_id is not None or forced_ready else all_ready
+                auto_start_changed = False
                 for item in ready:
                     if len(running_futures) >= concurrent_limit:
                         break
+                    if item.auto_start:
+                        item.auto_start = False
+                        auto_start_changed = True
                     submit_item(item)
                     self._forced_ready_status_ids.discard(id(item))
+                if auto_start_changed:
+                    self.queue.save_to_file(self.queue.storage_path)
 
                 if not running_futures:
                     if forced_status_id is not None and not any(
@@ -3497,8 +3516,6 @@ class DownloadWindow(QMainWindow):
                 if item.is_running and not item.is_complete:
                     item.is_running = False
             self.queue.save_to_file(self.queue.storage_path)
-        if forced_status_id is None:
-            self._drain_auto_start()
 
     def _auto_start_downloads(self) -> bool:
         """Whether a newly queued URL should begin without pressing Start."""
@@ -3515,28 +3532,21 @@ class DownloadWindow(QMainWindow):
         return bool(self.config_manager.get("features.auto_resume_incomplete", False))
 
     def _start_auto_items(self) -> None:
-        """Run whatever was queued with an automatic-start request.
-
-        Called right after a URL lands, which is what lets a browser capture or a
-        dragged link begin transferring with no second click.
-        """
-        if not self._auto_start_downloads() or not self.queue.auto_start_items():
+        """Queue automatic starts on the same bounded runner as manual starts."""
+        if self._shutting_down:
             return
+        auto_items = self.queue.auto_start_items()
+        if not auto_items:
+            return
+        self._forced_ready_status_ids.update(id(item) for item in auto_items)
         if self._runner_thread is not None and self._runner_thread.is_alive():
-            # A batch is already in flight; it drains these when it finishes, so
-            # starting a second engine here would double-run the same items.
             return
-        self._runner_thread = threading.Thread(target=self._drain_auto_start, daemon=True)
+        self._runner_thread = threading.Thread(
+            target=self._run_queue,
+            args=(False, -1),
+            daemon=True,
+        )
         self._runner_thread.start()
-
-    def _drain_auto_start(self) -> None:
-        """Run auto-start items, including any that arrive mid-batch."""
-        while (
-            not self._shutting_down
-            and self._auto_start_downloads()
-            and self.queue.auto_start_items()
-        ):
-            self.queue.start_auto(self.manager)
 
     def open_settings(self) -> None:
         dialog = SettingsDialog(self)
@@ -3878,21 +3888,35 @@ def _start_in_tray(argv: list[str] | None = None) -> bool:
     return bool(args.minimized)
 
 
+def _set_windows_app_user_model_id() -> None:
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Aurelia.DownloadManager")
+    except (AttributeError, OSError):  # pragma: no cover - defensive Windows fallback
+        logger.debug("Could not set the Windows AppUserModelID", exc_info=True)
+
+
 def launch_app() -> None:
     from download_manager.updater import prioritize_extractor_plugins
 
     prioritize_extractor_plugins()
     start_minimized = _start_in_tray()
     os.environ.setdefault("QT_LOGGING_RULES", "qt.gui.fonts=false")
+    _set_windows_app_user_model_id()
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
     app = QApplication([])
+    app.setApplicationName("AureliaDownloadManager")
+    app.setApplicationDisplayName("Aurelia Download Manager")
     app.setQuitOnLastWindowClosed(False)
     instance_guard = SingleInstanceGuard(parent=app)
     if not instance_guard.acquire():
         return
-    from download_manager.resources import bundled_font_paths
+    from download_manager.resources import bundled_font_paths, resource_path
 
     font_family = "Segoe UI"
     bundled_family = ""
@@ -3939,7 +3963,10 @@ def launch_app() -> None:
     _application_stylesheet = build_stylesheet()
     app.setStyleSheet(_application_stylesheet)
 
-    app_icon = QIcon(str(asset_path("download-manager.svg")))
+    app_icon_path = resource_path("Aurelia.ico")
+    app_icon = QIcon(str(app_icon_path))
+    if app_icon.isNull():
+        app_icon = QIcon(asset_path("download-manager.svg"))
     app.setWindowIcon(app_icon)
 
     from download_manager.capture_registry import CaptureRegistry

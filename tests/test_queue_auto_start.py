@@ -37,6 +37,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -384,10 +385,9 @@ class WindowAutoStartTests(unittest.TestCase):
         )
 
     def _drain(self) -> None:
-        """Run the kick synchronously so the assertion needs no sleeping."""
-        with patch.object(self.window, "_drain_auto_start", self.window._drain_auto_start):
-            self.window._start_auto_items()
-            thread = self.window._runner_thread
+        """Wait for the automatic-start runner so assertions need no sleeping."""
+        self.window._start_auto_items()
+        thread = self.window._runner_thread
         if thread is not None:
             thread.join(timeout=5)
 
@@ -453,21 +453,45 @@ class WindowAutoStartTests(unittest.TestCase):
         self.window._start_auto_items()
         self.assertIs(self.window._runner_thread, alive)
 
-    def test_drain_picks_up_items_that_arrive_mid_batch(self):
+    def test_auto_start_arriving_during_a_download_starts_concurrently(self):
+        from threading import Event
+
+        first_started = Event()
+        second_started = Event()
+        release_downloads = Event()
+
+        class _BlockingManager(_RecordingManager):
+            max_concurrent_downloads = 2
+
+            def download(self, url: str, **kwargs: object) -> str:
+                if url.endswith("first.zip"):
+                    first_started.set()
+                elif url.endswith("second.zip"):
+                    second_started.set()
+                release_downloads.wait(timeout=5)
+                target = Path(self.output_dir) / url.rsplit("/", 1)[-1]
+                target.write_bytes(b"data")
+                return str(target)
+
         self._enable(True)
-        self.window.queue.add_url("https://example.com/late.zip", auto_start=True)
-        original = self.window.queue.start_auto
+        self.manager = _BlockingManager(self.directory.name)
+        self.window.manager = cast(Any, self.manager)
+        manual = self.window.queue.add_url("https://example.com/manual.zip")
+        self.window.queue.add_url("https://example.com/first.zip", auto_start=True)
+        self.window._start_auto_items()
+        self.assertTrue(first_started.wait(timeout=2))
 
-        def add_second_then_run(manager, output_dir=None):
-            self.window.queue.add_url("https://example.com/later.zip", auto_start=True)
-            return original(manager, output_dir)
-
-        with patch.object(self.window.queue, "start_auto", side_effect=add_second_then_run):
-            self.window._drain_auto_start()
-        self.assertEqual(
-            sorted(self.manager.calls),
-            ["https://example.com/late.zip", "https://example.com/later.zip"],
-        )
+        self.window.queue.add_url("https://example.com/second.zip", auto_start=True)
+        self.window._start_auto_items()
+        try:
+            self.assertTrue(second_started.wait(timeout=2))
+            self.assertFalse(manual.is_running)
+        finally:
+            release_downloads.set()
+            runner = self.window._runner_thread
+            if runner is not None:
+                runner.join(timeout=5)
+        self.assertFalse(manual.is_complete)
 
 
 class _AliveThread:

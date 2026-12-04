@@ -17,7 +17,7 @@ function Get-AureliaUserDataPaths {
     [pscustomobject]@{
         Queue     = Join-Path $env:USERPROFILE ".download_manager"
         Extension = Join-Path $env:LOCALAPPDATA "Aurelia\browser_extension"
-        Settings  = "HKCU:\Software\AditSoft Technologies Ltd."
+        Settings  = "HKCU:\Software\AditSoft Technologies Ltd.\Aurelia Download Manager"
     }
 }
 
@@ -37,17 +37,22 @@ function Backup-AureliaUserData {
 
     New-Item $StagingDirectory -ItemType Directory -Force | Out-Null
 
-    foreach ($name in @("Queue", "Extension", "Settings")) {
+    foreach ($name in @("Settings", "Queue", "Extension")) {
         $source = $paths.$name
         if (-not (Test-Path $source)) { continue }
 
         Write-Host "  backing up existing $name : $source"
         $backup = Join-Path $StagingDirectory $name
         if ($name -eq "Settings") {
-            # reg.exe is the only way to move a registry subtree in PowerShell.
-            $quoted = '"' + $source.Replace('HKCU:\', 'HKEY_CURRENT_USER\') + '"'
-            $args = @("export", $quoted, (Join-Path $StagingDirectory "settings.reg"), "/y")
-            & reg.exe @args | Out-Null
+            # reg.exe is the only way to back up a registry subtree in PowerShell.
+            $regKey = $source.Replace('HKCU:\', 'HKEY_CURRENT_USER\')
+            $settingsBackup = Join-Path $StagingDirectory "settings.reg"
+            $exportOutput = & reg.exe export $regKey $settingsBackup /y 2>&1
+            $exportExitCode = $LASTEXITCODE
+            if ($exportExitCode -ne 0 -or -not (Test-Path $settingsBackup)) {
+                $details = $exportOutput -join " "
+                throw "Could not back up Aurelia settings from '$regKey' (exit code $exportExitCode): $details"
+            }
             Remove-Item -LiteralPath $source -Recurse -Force -ErrorAction SilentlyContinue
         }
         else {
