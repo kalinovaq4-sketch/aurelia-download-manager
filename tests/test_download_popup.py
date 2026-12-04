@@ -495,6 +495,62 @@ class WindowPopupWiringTests(unittest.TestCase):
         self.assertFalse(status.is_paused)
         self.assertNotIn(tr("popup.busy"), popup.detail_label.text())
 
+    def test_starting_another_queue_item_runs_it_before_the_first_finishes(self):
+        from threading import Event
+
+        first_started = Event()
+        second_started = Event()
+        third_started = Event()
+        release_downloads = Event()
+
+        class _BlockingManager(_StubManager):
+            max_concurrent_downloads = 3
+
+            def download(self, url: str, **kwargs: object) -> str:
+                self.calls.append(url)
+                if "first" in url:
+                    first_started.set()
+                elif "second" in url:
+                    second_started.set()
+                else:
+                    third_started.set()
+                release_downloads.wait(timeout=5)
+                target = Path(self.output_dir) / url.rsplit("/", 1)[-1]
+                target.write_bytes(b"data")
+                return str(target)
+
+        manager = _BlockingManager()
+        manager.output_dir = self.directory.name
+        self.window.manager = cast(Any, manager)
+        self.window._queue_url("https://example.com/first.mp4", 0.0, "137")
+        self.window._queue_url("https://example.com/second.mp4", 0.0, "137")
+        self.window._queue_url("https://example.com/third.mp4", 0.0, "137")
+        popup = self.window._download_popup
+        assert popup is not None
+        popup.track(self.window.queue.items[0])
+        self.window._start_popup_item()
+        runner = self.window._runner_thread
+        assert runner is not None
+        self.assertTrue(first_started.wait(timeout=2))
+
+        self.window._resume_single(self.window.queue.items[1])
+        self.window.start_queue(include_scheduled=True)
+        try:
+            self.assertTrue(second_started.wait(timeout=2))
+            self.assertTrue(third_started.wait(timeout=2))
+        finally:
+            release_downloads.set()
+            runner.join(timeout=5)
+
+        self.assertCountEqual(
+            manager.calls,
+            [
+                "https://example.com/first.mp4",
+                "https://example.com/second.mp4",
+                "https://example.com/third.mp4",
+            ],
+        )
+
     def test_refresh_keeps_the_panel_in_step_with_the_item(self):
         self.window._queue_url("https://example.com/ticking.mp4", 0.0, "137")
         status = self.window.queue.items[-1]

@@ -956,7 +956,7 @@ class DownloadQueue:
         ) as executor:
             results = list(executor.map(lambda item: run_item(item), active_items))
 
-        for item in self.items:
+        for item in active_items:
             if not item.is_paused:
                 item.is_running = False
         self.save_to_file(self.storage_path)

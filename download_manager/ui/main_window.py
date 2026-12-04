@@ -2631,8 +2631,7 @@ class DownloadWindow(QMainWindow):
         self._render_queue()
 
     def _resume_single(self, status: DownloadStatus) -> None:
-        self.queue.resume_item(status)
-        self.start_queue(include_scheduled=True)
+        self._drain_one(status)
         self._render_queue()
 
     def _remove_single(self, status: DownloadStatus) -> None:
@@ -3410,7 +3409,10 @@ class DownloadWindow(QMainWindow):
             self.status_label.setText(tr("status.queue_empty"))
             return
         if self._runner_thread is not None and self._runner_thread.is_alive():
-            # Runner is already active; new ready items will be picked up on the next loop iteration
+            self._forced_ready_status_ids.update(
+                id(item)
+                for item in self.queue.ready_items(include_scheduled=include_scheduled)
+            )
             self.status_label.setText(tr("status.engine_active"))
             self.status_label.setProperty("state", "processing")
             self.status_label.style().unpolish(self.status_label)
@@ -3451,21 +3453,25 @@ class DownloadWindow(QMainWindow):
                 # Submit new ready items up to concurrency limit. A forced item
                 # keeps popup Start item-specific even while the normal runner is busy.
                 all_ready = self.queue.ready_items(include_scheduled=include_scheduled)
-                active_forced_status_id = forced_status_id
-                if active_forced_status_id is None and self._forced_ready_status_ids:
-                    active_forced_status_id = next(iter(self._forced_ready_status_ids))
-                if active_forced_status_id is not None:
-                    ready = [item for item in all_ready if id(item) == active_forced_status_id]
-                else:
-                    ready = all_ready
+                forced_status_ids = set(self._forced_ready_status_ids)
+                if forced_status_id is not None:
+                    forced_status_ids.add(forced_status_id)
+                forced_ready = [item for item in all_ready if id(item) in forced_status_ids]
+                ready = (
+                    forced_ready if forced_status_id is not None or forced_ready else all_ready
+                )
                 for item in ready:
                     if len(running_futures) >= concurrent_limit:
                         break
                     submit_item(item)
-                    if forced_status_id is None:
-                        self._forced_ready_status_ids.discard(id(item))
+                    self._forced_ready_status_ids.discard(id(item))
 
                 if not running_futures:
+                    if forced_status_id is not None and not any(
+                        id(item) in self._forced_ready_status_ids
+                        for item in self.queue.ready_items(include_scheduled=include_scheduled)
+                    ):
+                        break
                     # Nothing running, nothing ready - wait a bit for new items
                     time.sleep(0.5)
                     continue
@@ -3482,8 +3488,6 @@ class DownloadWindow(QMainWindow):
                         item.is_complete = False
                         item.is_running = False
                     self.queue.save_to_file(self.queue.storage_path)
-                    if forced_status_id is not None and id(item) == forced_status_id:
-                        return
 
         finally:
             executor.shutdown(wait=True)

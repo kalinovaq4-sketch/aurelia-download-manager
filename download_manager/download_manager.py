@@ -33,7 +33,6 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from email.message import Message
 from pathlib import Path
 from typing import Any, cast
@@ -59,7 +58,7 @@ from .config import (
     DEFAULT_YT_DLP_RETRIES,
     ensure_download_directory,
 )
-from .converter import VIDEO_EXTENSIONS, ConversionError, MediaConverter, get_profile
+from .converter import VIDEO_EXTENSIONS, MediaConverter
 from .download_worker import DownloadWorker, _get_or_create_session, preallocate_target_file
 from .ffmpeg_tools import find_ffmpeg as _locate_ffmpeg
 from .filename import filename_from_url, sanitize_filename
@@ -278,49 +277,23 @@ def _normalize_video_to_mp4(
     cancel_event: threading.Event | None = None,
 ) -> Path:
     """Produce an MP4 with H.264/AAC, copying compatible streams when possible."""
-    has_metadata, video_codec, audio_codec = _selected_stream_codecs(info)
+    has_metadata, video_codec, _audio_codec = _selected_stream_codecs(info)
     if source.suffix.lower() not in VIDEO_EXTENSIONS or (has_metadata and not video_codec):
         return source
 
     target, reserved_target = _reserve_mp4_target(source)
-    compatible_codecs = (
-        bool(video_codec and audio_codec)
-        and video_codec.startswith(("h264", "avc1"))
-        and audio_codec.startswith(("aac", "mp4a"))
-    )
     converter = MediaConverter(ffmpeg_path=ffmpeg_path)
-    copy_profile = replace(get_profile("mp4"), video_codec="copy", audio_codec="copy")
     succeeded = False
     try:
         with tempfile.TemporaryDirectory(prefix=".aurelia-mp4-", dir=source.parent) as directory:
             converted_path = Path(directory) / "normalized.mp4"
-            if compatible_codecs:
-                try:
-                    converter.run(
-                        source,
-                        copy_profile,
-                        target=converted_path,
-                        cancel_event=cancel_event,
-                        overwrite=True,
-                    )
-                except InterruptedError:
-                    raise
-                except (ConversionError, OSError):
-                    converter.run(
-                        source,
-                        "mp4",
-                        target=converted_path,
-                        cancel_event=cancel_event,
-                        overwrite=True,
-                    )
-            else:
-                converter.run(
-                    source,
-                    "mp4",
-                    target=converted_path,
-                    cancel_event=cancel_event,
-                    overwrite=True,
-                )
+            converter.run(
+                source,
+                "mp4",
+                target=converted_path,
+                cancel_event=cancel_event,
+                overwrite=True,
+            )
 
             os.replace(converted_path, target)
             if target != source:

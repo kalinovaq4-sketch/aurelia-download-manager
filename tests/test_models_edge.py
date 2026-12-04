@@ -2,6 +2,7 @@ import os
 import tempfile
 import time
 import unittest
+from threading import Event, Thread
 
 from download_manager.models import DownloadQueue
 
@@ -226,6 +227,44 @@ class DownloadQueueEdgeTests(unittest.TestCase):
         self.assertTrue(status.is_complete)
         self.assertEqual(status.scheduled_at, 0.0)
         self.assertEqual(len(results), 1)
+
+    def test_finishing_one_execution_keeps_other_running_item_active(self):
+        with tempfile.TemporaryDirectory() as directory:
+            queue = DownloadQueue(storage_path=os.path.join(directory, "queue.json"))
+            first = queue.add_url("https://example.com/first.bin")
+            second = queue.add_url("https://example.com/second.bin")
+            second_started = Event()
+            finish_second = Event()
+
+            class BlockingManager:
+                output_dir = directory
+                workers = 1
+                max_concurrent_downloads = 1
+
+                def download(self, url, **kwargs):
+                    if url.endswith("second.bin"):
+                        second_started.set()
+                        finish_second.wait(timeout=5)
+                    destination = os.path.join(directory, url.rsplit("/", 1)[-1])
+                    with open(destination, "wb") as handle:
+                        handle.write(b"data")
+                    return destination
+
+            manager = BlockingManager()
+            second_thread = Thread(target=queue._execute, args=(manager, [second], directory))
+            second_thread.start()
+            try:
+                self.assertTrue(second_started.wait(timeout=2))
+                queue._execute(manager, [first], directory)
+
+                self.assertTrue(second.is_running)
+                self.assertFalse(second.is_paused)
+            finally:
+                finish_second.set()
+                second_thread.join(timeout=5)
+
+            self.assertFalse(second_thread.is_alive())
+            self.assertTrue(second.is_complete)
 
     def test_add_url_empty_raises(self):
         queue = DownloadQueue()

@@ -174,8 +174,7 @@ class MediaDownloadTests(unittest.TestCase):
                     "ffmpeg",
                 )
                 self.assertEqual(compatible_result.suffix, ".mp4")
-                self.assertEqual(calls[-1].video_codec, "copy")
-                self.assertEqual(calls[-1].audio_codec, "copy")
+                self.assertEqual(calls[-1], "mp4")
 
                 incompatible_source = root / "incompatible.webm"
                 incompatible_source.write_bytes(b"source")
