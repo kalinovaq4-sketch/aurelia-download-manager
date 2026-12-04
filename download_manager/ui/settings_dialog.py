@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -34,7 +34,6 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -53,6 +52,7 @@ from download_manager.browser_setup import (
     browser_guides,
     install_extension_files,
     show_setup_guide,
+    start_background_bridge,
 )
 from download_manager.i18n import get_supported_languages, tr
 from download_manager.startup_manager import WindowsStartupManager
@@ -146,11 +146,6 @@ class SettingsDialog(QDialog):
         dir_row.addWidget(self.download_dir_button)
         tab_layout.addRow(tr("settings.download_directory"), dir_row)
 
-        self.workers_spin = QSpinBox()
-        self.workers_spin.setRange(1, 512)
-        self.workers_spin.setToolTip(tr("settings.workers_tooltip"))
-        tab_layout.addRow(tr("settings.segments_per_file"), self.workers_spin)
-
         self.max_concurrent_downloads_spin = QSpinBox()
         self.max_concurrent_downloads_spin.setRange(1, 4096)
         self.max_concurrent_downloads_spin.setToolTip(
@@ -159,12 +154,6 @@ class SettingsDialog(QDialog):
         tab_layout.addRow(
             tr("settings.max_concurrent_downloads"), self.max_concurrent_downloads_spin
         )
-
-        self.timeout_spin = QSpinBox()
-        self.timeout_spin.setRange(5, 600)
-        self.timeout_spin.setSuffix(" s")
-        self.timeout_spin.setToolTip(tr("settings.timeout_tooltip"))
-        tab_layout.addRow(tr("settings.connection_timeout"), self.timeout_spin)
 
         self.clipboard_checkbox = QCheckBox(tr("settings.monitor_clipboard"))
         self.clipboard_checkbox.setToolTip(tr("settings.monitor_clipboard_tooltip"))
@@ -262,7 +251,7 @@ class SettingsDialog(QDialog):
         tab_layout.addRow(tr("settings.yt_dlp_retries"), self.yt_dlp_retries_spin)
 
         self.timeout_spin = QSpinBox()
-        self.timeout_spin.setRange(5, 300)
+        self.timeout_spin.setRange(5, 600)
         self.timeout_spin.setSuffix(" s")
         self.timeout_spin.setToolTip(tr("settings.timeout_tooltip"))
         tab_layout.addRow(tr("settings.connection_timeout"), self.timeout_spin)
@@ -410,6 +399,19 @@ class SettingsDialog(QDialog):
         self.bridge_status_label.setWordWrap(True)
         tab_layout.addRow(tr("browser.guide.bridge_label"), self.bridge_status_label)
 
+        bridge_controls = QHBoxLayout()
+        self.bridge_start_button = icon_button(
+            tr("browser.guide.start_bridge"), style_class="secondary"
+        )
+        self.bridge_start_button.clicked.connect(self._start_bridge)
+        bridge_controls.addWidget(self.bridge_start_button)
+        self.bridge_refresh_button = icon_button(
+            tr("browser.guide.refresh_bridge"), style_class="secondary"
+        )
+        self.bridge_refresh_button.clicked.connect(self._refresh_bridge_status)
+        bridge_controls.addWidget(self.bridge_refresh_button)
+        tab_layout.addRow("", bridge_controls)
+
         self.extension_path_edit = QLineEdit(str(INSTALL_DIR))
         self.extension_path_edit.setReadOnly(True)
         self.extension_path_edit.setCursorPosition(0)
@@ -417,31 +419,44 @@ class SettingsDialog(QDialog):
 
         # The installer offers this once at finish time; without it here the
         # instructions would be unreachable once that moment has passed.
-        self.browser_guide_button = QPushButton(tr("browser.guide.open_guide"))
+        self.browser_guide_button = icon_button(
+            tr("browser.guide.open_guide"), style_class="secondary"
+        )
         self.browser_guide_button.clicked.connect(self._open_browser_guide)
         tab_layout.addRow("", self.browser_guide_button)
 
         # Telegram Desktop integration
-        telegram_group = QGroupBox(tr("telegram.title"))
-        telegram_layout = QFormLayout(telegram_group)
+        telegram_heading = QLabel(tr("telegram.title"))
+        telegram_heading.setObjectName("settingsSubheading")
+        tab_layout.addRow("", telegram_heading)
         self.telegram_capture_checkbox = QCheckBox(tr("telegram.capture_links"))
         self.telegram_capture_checkbox.setChecked(True)
-        telegram_layout.addRow(tr("telegram.capture_links_label"), self.telegram_capture_checkbox)
+        tab_layout.addRow(tr("telegram.capture_links_label"), self.telegram_capture_checkbox)
         self.telegram_organize_checkbox = QCheckBox(tr("telegram.organize_folder"))
         self.telegram_organize_checkbox.setChecked(False)
-        telegram_layout.addRow(
-            tr("telegram.organize_folder_label"), self.telegram_organize_checkbox
+        tab_layout.addRow(tr("telegram.organize_folder_label"), self.telegram_organize_checkbox)
+        self.telegram_connect_button = icon_button(
+            tr("telegram.connect_account"), style_class="secondary"
         )
-        self.telegram_connect_button = QPushButton(tr("telegram.connect_account"))
-        self.telegram_connect_button.setObjectName("secondary")
         self.telegram_connect_button.clicked.connect(self._connect_telegram)
-        telegram_layout.addRow("", self.telegram_connect_button)
-        tab_layout.addRow(telegram_group)
-
-        press_feedback(self.browser_guide_button)
-        press_feedback(self.telegram_connect_button)
+        tab_layout.addRow("", self.telegram_connect_button)
 
         self.tabs.addTab(self._wrap_tab(tab), tr("tab.browser"))
+
+    def _refresh_bridge_status(self) -> None:
+        running = bridge_is_running()
+        self.bridge_status_label.setText(
+            tr("browser.guide.bridge_running") if running else tr("browser.guide.bridge_stopped")
+        )
+        self.bridge_start_button.setEnabled(not running)
+
+    def _start_bridge(self) -> None:
+        try:
+            start_background_bridge()
+        except OSError:
+            self._refresh_bridge_status()
+            return
+        QTimer.singleShot(500, self._refresh_bridge_status)
 
     def _open_browser_guide(self) -> None:
         try:
@@ -517,12 +532,7 @@ class SettingsDialog(QDialog):
             features.get("auto_resume_incomplete", False)
         )
 
-        # Probed once when the tab is built; the guide re-checks on open.
-        self.bridge_status_label.setText(
-            tr("browser.guide.bridge_running")
-            if bridge_is_running()
-            else tr("browser.guide.bridge_stopped")
-        )
+        self._refresh_bridge_status()
 
         appearance = config.get("appearance", {})
         theme_index = self.theme_combo.findData(appearance.get("theme", "light"))

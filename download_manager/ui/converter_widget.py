@@ -489,6 +489,7 @@ class MediaConverterWidget(QWidget):
         self._task: ConverterTask | UniversalConverterTask | None = None
         self._batch_tasks: list[ConverterTask] = []
         self._batch_completed = 0
+        self._batch_total = 0
         self._batch_running = False
         self._batch_item_widgets: dict[Path, BatchItemWidget] = {}
         self.setAcceptDrops(True)
@@ -544,7 +545,7 @@ class MediaConverterWidget(QWidget):
         # File drop zone — top left.
         left_card = QFrame()
         left_card.setObjectName("converterLeftCard")
-        left_card.setMinimumWidth(scale(520))
+        left_card.setMinimumWidth(0)
         left_layout = QVBoxLayout(left_card)
         left_layout.setContentsMargins(scale(12), scale(12), scale(12), scale(12))
         left_layout.setSpacing(scale(8))
@@ -688,7 +689,7 @@ class MediaConverterWidget(QWidget):
         # Conversion settings — top right.
         right_card = QFrame()
         right_card.setObjectName("converterRightCard")
-        right_card.setMinimumWidth(scale(320))
+        right_card.setMinimumWidth(0)
         right_card.setMaximumWidth(scale(420))
         right_layout = QVBoxLayout(right_card)
         right_layout.setContentsMargins(scale(16), scale(12), scale(16), scale(12))
@@ -810,7 +811,7 @@ class MediaConverterWidget(QWidget):
         # Quick presets and primary actions — lower right.
         presets_panel = QFrame()
         presets_panel.setObjectName("converterRightCard")
-        presets_panel.setMinimumWidth(scale(320))
+        presets_panel.setMinimumWidth(0)
         presets_panel.setMaximumWidth(scale(420))
         preset_layout = QVBoxLayout(presets_panel)
         preset_layout.setContentsMargins(scale(10), scale(10), scale(10), scale(10))
@@ -883,14 +884,25 @@ class MediaConverterWidget(QWidget):
         right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         right_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         right_scroll.setWidget(right_card)
-        right_scroll.setMinimumWidth(scale(320))
+        right_scroll.setMinimumWidth(0)
         right_scroll.setMaximumWidth(scale(420))
         self.right_scroll = right_scroll
         top_row.addWidget(right_scroll, 32)
         bottom_row.addWidget(presets_panel, 28)
         self.preset_card = presets_panel
 
-        root_layout.addLayout(workspace, 1)
+        workspace_content = QWidget()
+        workspace_content.setObjectName("converterWorkspaceContent")
+        workspace_content.setMinimumWidth(0)
+        workspace_content.setLayout(workspace)
+        self.workspace_scroll = QScrollArea()
+        self.workspace_scroll.setObjectName("converterWorkspaceScroll")
+        self.workspace_scroll.setWidgetResizable(True)
+        self.workspace_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.workspace_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.workspace_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.workspace_scroll.setWidget(workspace_content)
+        root_layout.addWidget(self.workspace_scroll, 1)
 
         # ------------------------------------------------------------------
         # Clean bottom progress & action footer.
@@ -908,6 +920,7 @@ class MediaConverterWidget(QWidget):
         footer_layout.addWidget(self.status_label, 1)
 
         self.progress = QProgressBar()
+        self.progress.setObjectName("converterProgress")
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         self.progress.setVisible(False)
@@ -937,7 +950,6 @@ class MediaConverterWidget(QWidget):
         action_row.addWidget(self.start_conversion_footer_button)
         self._right_layout.addLayout(action_row)
 
-        footer_card.setVisible(False)
         root_layout.addWidget(footer_card)
 
         self.apply_theme()
@@ -952,7 +964,7 @@ class MediaConverterWidget(QWidget):
         super().resizeEvent(event)
         width = self.width()
         narrow = width < scale(1000)
-        very_narrow = width < scale(760)
+        very_narrow = width < scale(960)
 
         row_direction = (
             QHBoxLayout.Direction.TopToBottom if very_narrow else QHBoxLayout.Direction.LeftToRight
@@ -962,7 +974,7 @@ class MediaConverterWidget(QWidget):
             self._bottom_row_layout.setDirection(row_direction)
 
         if hasattr(self, "left_card"):
-            self.left_card.setMinimumWidth(0 if very_narrow else scale(520))
+            self.left_card.setMinimumWidth(0)
 
         if hasattr(self, "_batch_header_layout"):
             layout = self._batch_header_layout
@@ -983,10 +995,10 @@ class MediaConverterWidget(QWidget):
                     layout.addWidget(pill, 1, index)
                 layout.addWidget(self.batch_search, 1, 5)
         if hasattr(self, "right_scroll"):
-            self.right_scroll.setMinimumWidth(0 if very_narrow else scale(320))
+            self.right_scroll.setMinimumWidth(0)
             self.right_scroll.setMaximumWidth(16777215 if very_narrow else scale(420))
         if hasattr(self, "preset_card"):
-            self.preset_card.setMinimumWidth(0 if very_narrow else scale(320))
+            self.preset_card.setMinimumWidth(0)
             self.preset_card.setMaximumWidth(16777215 if very_narrow else scale(420))
 
         if narrow:
@@ -1328,20 +1340,26 @@ class MediaConverterWidget(QWidget):
             elif selected == 3:
                 matches_status = row.status_state == "complete"
             elif selected == 4:
-                matches_status = row.status_state == "failed"
+                matches_status = row.status_state in {"failed", "cancelled"}
             matches_query = not query or query in row.name_label.text().lower()
             item.setHidden(not (matches_status and matches_query))
 
     def clear_batch(self) -> None:
+        if self._batch_running:
+            return
         self.batch_list.clear()
         self.sources = []
         self._batch_item_widgets = {}
         self._batch_tasks = []
         self._batch_completed = 0
+        self._batch_total = 0
         self._batch_running = False
         self.convert_all_button.setEnabled(False)
         self.start_conversion_footer_button.setEnabled(False)
         self.open_folder_button.setEnabled(False)
+        self.progress.setValue(0)
+        self.progress.setVisible(False)
+        self.status_label.setText(tr("converter.ready"))
         self.source = None
         self.source_label.setText(tr("converter.drop_prompt"))
         self.browse_button.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -1457,7 +1475,7 @@ class MediaConverterWidget(QWidget):
         self.cancel_button.setEnabled(True)
         for button in self._preset_buttons.values():
             button.setEnabled(False)
-        self.status_label.setText(tr("converter.running"))
+        self.status_label.setText(tr("converter.progress_percent", percent=0))
         self.start_conversion_footer_button.setEnabled(False)
         QThreadPool.globalInstance().start(task)
 
@@ -1495,7 +1513,7 @@ class MediaConverterWidget(QWidget):
         self.start_conversion_footer_button.setEnabled(False)
         for button in self._preset_buttons.values():
             button.setEnabled(False)
-        self.status_label.setText(tr("converter.running"))
+        self.status_label.setText(tr("converter.progress_percent", percent=0))
         QThreadPool.globalInstance().start(task)
 
     # ------------------------------------------------------------------ #
@@ -1506,13 +1524,22 @@ class MediaConverterWidget(QWidget):
             return
         self._batch_running = True
         self._batch_completed = 0
+        self._batch_tasks = []
+        self._batch_total = len(self.sources)
         self.convert_all_button.setEnabled(False)
         self.start_conversion_footer_button.setEnabled(False)
         self.open_folder_button.setEnabled(False)
         self.progress.setVisible(True)
         self.progress.setValue(0)
         self.cancel_button.setEnabled(True)
-        self.status_label.setText(tr("converter.running"))
+        self.status_label.setText(
+            tr(
+                "converter.batch_progress_summary",
+                finished=0,
+                total=self._batch_total,
+                percent=0,
+            )
+        )
         bitrate = self.selected_quality()
         for source in self.sources:
             extension = self._current_format
@@ -1528,6 +1555,7 @@ class MediaConverterWidget(QWidget):
                 )
                 task.signals.succeeded.connect(lambda _path, r=row: self._on_batch_succeeded(r))
                 task.signals.failed.connect(lambda _err, r=row: self._on_batch_failed(r))
+                task.signals.cancelled.connect(lambda r=row: self._on_batch_cancelled(r))
                 task.signals.finished.connect(self._on_batch_task_finished)
                 row.set_status(tr("converter.batch_queued"), "queued")
             QThreadPool.globalInstance().start(task)
@@ -1538,23 +1566,46 @@ class MediaConverterWidget(QWidget):
             tr("converter.batch_converting", percent=round(fraction * 100)),
             "converting",
         )
+        self._update_batch_progress()
         self._apply_batch_filter()
 
     def _on_batch_succeeded(self, row: BatchItemWidget) -> None:
         self._last_output_path = row.target
         row.progress.setValue(100)
         row.set_status(tr("converter.batch_done"), "complete")
+        self._update_batch_progress()
         self._apply_batch_filter()
 
     def _on_batch_failed(self, row: BatchItemWidget) -> None:
         row.set_status(tr("converter.batch_failed"), "failed")
+        self._update_batch_progress()
         self._apply_batch_filter()
+
+    def _on_batch_cancelled(self, row: BatchItemWidget) -> None:
+        row.set_status(tr("converter.batch_cancelled"), "cancelled")
+        self._update_batch_progress()
+        self._apply_batch_filter()
+
+    def _update_batch_progress(self) -> None:
+        rows = list(self._batch_item_widgets.values())
+        if not rows:
+            return
+        percent = round(sum(row.progress.value() for row in rows) / len(rows))
+        finished = sum(row.status_state in {"complete", "failed", "cancelled"} for row in rows)
+        self.progress.setValue(percent)
+        self.status_label.setText(
+            tr(
+                "converter.batch_progress_summary",
+                finished=finished,
+                total=self._batch_total or len(rows),
+                percent=percent,
+            )
+        )
 
     def _on_batch_task_finished(self, _task: object) -> None:
         self._batch_completed += 1
-        total = len(self.sources)
-        if total > 0:
-            self.progress.setValue(int(100 * self._batch_completed / total))
+        total = self._batch_total
+        self._update_batch_progress()
         if self._batch_completed >= total:
             self._batch_running = False
             for row in self._batch_item_widgets.values():
@@ -1563,18 +1614,36 @@ class MediaConverterWidget(QWidget):
             self.cancel_button.setEnabled(False)
             self.convert_all_button.setEnabled(False)
             self.start_conversion_footer_button.setEnabled(False)
-            self.open_folder_button.setEnabled(True)
-            self.status_label.setText(tr("converter.batch_complete"))
+            completed = sum(
+                row.status_state == "complete" for row in self._batch_item_widgets.values()
+            )
+            failed = sum(
+                row.status_state in {"failed", "cancelled"}
+                for row in self._batch_item_widgets.values()
+            )
+            self.open_folder_button.setEnabled(completed > 0)
+            self.status_label.setText(
+                tr(
+                    "converter.batch_complete_summary",
+                    completed=completed,
+                    total=total,
+                    failed=failed,
+                )
+            )
 
     def cancel_conversion(self) -> None:
         if self._task is not None:
             self._task.cancel_event.set()
-            self.cancel_button.setEnabled(False)
         for task in self._batch_tasks:
             task.cancel_event.set()
+        self.cancel_button.setEnabled(False)
+        if self._batch_running:
+            self.status_label.setText(tr("converter.cancel_requested"))
 
     def _on_progress(self, fraction: float) -> None:
-        self.progress.setValue(round(fraction * 100))
+        percent = round(min(1.0, max(0.0, fraction)) * 100)
+        self.progress.setValue(percent)
+        self.status_label.setText(tr("converter.progress_percent", percent=percent))
 
     def _on_success(self, path: str) -> None:
         self._last_output_path = Path(path)

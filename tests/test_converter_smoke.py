@@ -16,6 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
 
+from download_manager.i18n import tr
 from download_manager.ui.converter_widget import MediaConverterWidget
 
 _app = QApplication.instance() or QApplication([])
@@ -52,6 +53,46 @@ class ConverterSmokeTest(unittest.TestCase):
         self.assertEqual(len(self.widget.sources), 0)
         self.assertEqual(self.widget.progress.value(), 0)
 
+    def test_progress_footer_is_visible_when_media_studio_is_open(self) -> None:
+        from PySide6.QtWidgets import QFrame
+
+        self.widget.resize(1408, 680)
+        self.widget.show()
+        _app.processEvents()
+
+        footer = self.widget.findChild(QFrame, "converterFooterCard")
+        self.assertIsNotNone(footer)
+        assert footer is not None
+        self.assertTrue(footer.isVisible())
+
+    def test_single_progress_displays_numeric_status(self) -> None:
+        self.widget._on_progress(0.42)
+
+        self.assertEqual(self.widget.progress.value(), 42)
+        self.assertEqual(
+            self.widget.status_label.text(), tr("converter.progress_percent", percent=42)
+        )
+
+    def test_batch_progress_aggregates_file_progress_and_finished_count(self) -> None:
+        second_source = Path(self.tmp) / "second.mp4"
+        second_source.write_bytes(b"video")
+        self.widget.add_source(self.source)
+        self.widget.add_source(second_source)
+
+        first_row = self.widget._batch_item_widgets[self.source.resolve()]
+        second_row = self.widget._batch_item_widgets[second_source.resolve()]
+        first_row.progress.setValue(25)
+        second_row.progress.setValue(75)
+        second_row.set_status(tr("converter.batch_done"), "complete")
+
+        self.widget._update_batch_progress()
+
+        self.assertEqual(self.widget.progress.value(), 50)
+        self.assertEqual(
+            self.widget.status_label.text(),
+            tr("converter.batch_progress_summary", finished=1, total=2, percent=50),
+        )
+
     def test_media_studio_uses_reference_two_band_layout(self) -> None:
         self.widget.resize(1408, 680)
         self.widget.show()
@@ -69,6 +110,21 @@ class ConverterSmokeTest(unittest.TestCase):
         self.assertEqual(
             header.getItemPosition(header.indexOf(self.widget.batch_search)), (1, 5, 1, 1)
         )
+
+    def test_media_studio_fits_a_compact_laptop_viewport(self) -> None:
+        self.widget.show()
+        for width, height in ((800, 520), (1024, 600), (1366, 768)):
+            with self.subTest(width=width, height=height):
+                self.widget.resize(width, height)
+                _app.processEvents()
+                self.assertLessEqual(self.widget.width(), width)
+                self.assertLessEqual(
+                    self.widget.right_scroll.geometry().right(), self.widget.rect().right()
+                )
+
+        self.widget.resize(800, 520)
+        _app.processEvents()
+        self.assertGreater(self.widget.workspace_scroll.verticalScrollBar().maximum(), 0)
 
     def test_queue_row_remove_action_removes_source(self) -> None:
         self.widget.add_source(self.source)
@@ -100,8 +156,10 @@ class ConverterSmokeTest(unittest.TestCase):
             ),
             patch("download_manager.converter.subprocess.Popen") as mock_popen,
             patch("download_manager.converter.subprocess.run") as mock_run,
+            patch("download_manager.ui.converter_widget.QThreadPool.globalInstance") as pool,
         ):
             mock_run.return_value = MagicMock(returncode=0, stdout="10.0", stderr="")
+            pool.return_value.start.side_effect = lambda _task: None
 
             def _fake_popen(*args, **kwargs):
                 proc = MagicMock()
@@ -131,7 +189,7 @@ class ConverterSmokeTest(unittest.TestCase):
             self.widget.start_conversion_footer_button.click()
 
             # Task should be created and signals connected
-            self.assertIsNotNone(self.widget._task)
+            assert self.widget._task is not None
 
             # Run synchronously to complete before the patch context exits
             self.widget._task.run()

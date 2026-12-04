@@ -1,6 +1,7 @@
 import json
 import threading
 import unittest
+from typing import Any
 from unittest.mock import patch
 from urllib import request
 from urllib.error import HTTPError
@@ -47,9 +48,9 @@ class BrowserCaptureServerTests(unittest.TestCase):
         port: int,
         payload: bytes,
         token: str | None = TEST_TOKEN,
-        origin=None,
+        origin: str | None = None,
         path: str = "/capture",
-    ):
+    ) -> Any:
         headers = {"Content-Type": "application/json"}
         if token is not None:
             headers["X-Aurelia-Token"] = token
@@ -67,9 +68,12 @@ class BrowserCaptureServerTests(unittest.TestCase):
     def test_capture_endpoint_forwards_http_urls(self):
         captured: list[str] = []
         received = threading.Event()
-        bridge = BrowserCaptureServer(
-            lambda url, fmt=None: (captured.append(url), received.set()), port=0, token=TEST_TOKEN
-        )
+
+        def capture(url: str, fmt: str | None = None) -> None:
+            captured.append(url)
+            received.set()
+
+        bridge = BrowserCaptureServer(capture, port=0, token=TEST_TOKEN)
         bridge.start()
         try:
             port = bridge._server.server_port  # type: ignore[union-attr]
@@ -144,6 +148,31 @@ class BrowserCaptureServerTests(unittest.TestCase):
                 self.assertEqual(response.status, 200)
                 body = json.loads(response.read().decode("utf-8"))
                 self.assertEqual(body, {"status": "ready"})
+        finally:
+            bridge.stop()
+
+    def test_extension_preflight_allows_capture_method_and_headers(self):
+        bridge = BrowserCaptureServer(lambda url, fmt=None: None, port=0, token=TEST_TOKEN)
+        bridge.start()
+        try:
+            port = bridge._server.server_port  # type: ignore[union-attr]
+            origin = "chrome-extension://abcdefg"
+            preflight = request.Request(
+                f"http://127.0.0.1:{port}/capture",
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "content-type,x-aurelia-token",
+                },
+                method="OPTIONS",
+            )
+            with request.urlopen(preflight) as response:
+                self.assertEqual(response.status, 204)
+                self.assertEqual(response.headers.get("Access-Control-Allow-Origin"), origin)
+                self.assertIn("POST", response.headers.get("Access-Control-Allow-Methods", ""))
+                self.assertIn(
+                    "X-Aurelia-Token", response.headers.get("Access-Control-Allow-Headers", "")
+                )
         finally:
             bridge.stop()
 
@@ -324,9 +353,12 @@ class BridgeSecurityTests(unittest.TestCase):
     def test_capture_allows_extension_origin(self):
         captured: list[str] = []
         received = threading.Event()
-        bridge = BrowserCaptureServer(
-            lambda url, fmt=None: (captured.append(url), received.set()), port=0, token=TEST_TOKEN
-        )
+
+        def capture(url: str, fmt: str | None = None) -> None:
+            captured.append(url)
+            received.set()
+
+        bridge = BrowserCaptureServer(capture, port=0, token=TEST_TOKEN)
         bridge.start()
         try:
             port = bridge._server.server_port  # type: ignore[union-attr]

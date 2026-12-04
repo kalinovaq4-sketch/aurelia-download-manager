@@ -58,7 +58,7 @@ class BrowserCaptureServer:
 
     def __init__(
         self,
-        on_url: Callable[..., None] | None = None,
+        on_url: Callable[..., str | None] | None = None,
         host: str = "127.0.0.1",
         port: int = 8765,
         token: str | None = None,
@@ -144,6 +144,7 @@ class BrowserCaptureServer:
                     self.send_header(
                         "Access-Control-Allow-Headers", "Content-Type, X-Aurelia-Token"
                     )
+                    self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -176,9 +177,14 @@ class BrowserCaptureServer:
                         payload = _read_payload(self)
                         enabled = bool(payload.get("enabled", False))
                         raw_watermark = payload.get("capture_enabled_at")
-                        watermark = (
-                            float(raw_watermark) if raw_watermark not in (None, "") else None
-                        )
+                        if raw_watermark in (None, ""):
+                            watermark = None
+                        elif isinstance(raw_watermark, (int, float, str)) and not isinstance(
+                            raw_watermark, bool
+                        ):
+                            watermark = float(raw_watermark)
+                        else:
+                            raise ValueError("invalid capture watermark")
                         registry = CaptureRegistry()
                         resolved = registry.set_capture_enabled(enabled, watermark)
                         self._respond(
@@ -371,10 +377,10 @@ class BrowserCaptureServer:
                         if capture_result == "rejected":
                             self._respond(409, {"error": "capture was not accepted"})
                             return
-                    queued: dict[str, str | int] = {"status": "queued"}
+                    capture_response: dict[str, str | int] = {"status": "queued"}
                     if request_id is not None:
-                        queued["requestId"] = request_id
-                    self._respond(202, queued)
+                        capture_response["requestId"] = request_id
+                    self._respond(202, capture_response)
                 except (ValueError, TypeError, json.JSONDecodeError):
                     self._respond(400, {"error": "invalid URL payload"})
 

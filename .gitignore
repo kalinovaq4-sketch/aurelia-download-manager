@@ -200,6 +200,10 @@ download_manager/ui/page_grabber_dialog.py
 download_manager/ui/responsive.py
 download_manager/ui/settings_widget.py
 
+# Active sidebar pages are application code, not generated artifacts.
+!download_manager/ui/browser_widget.py
+!download_manager/ui/settings_widget.py
+
 # Kilo/agent temp files
 .playwright-mcp/
 .tmp_conversion_check/

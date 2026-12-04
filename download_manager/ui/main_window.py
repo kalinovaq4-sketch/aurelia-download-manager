@@ -556,6 +556,18 @@ class DownloadWindow(QMainWindow):
     def _bridge_is_running(self, timeout: float = 1.0) -> bool:
         return bridge_is_running(timeout=timeout)
 
+    def _refresh_browser_bridge_status(self) -> None:
+        browser_widget = getattr(self, "browser_widget", None)
+        if browser_widget is not None:
+            browser_widget.set_bridge_status(self._bridge_is_running())
+
+    def _start_browser_bridge_from_page(self) -> None:
+        try:
+            self._start_background_bridge()
+        except OSError as exc:
+            logger.warning("Could not start browser bridge from its page: %s", exc)
+        QTimer.singleShot(500, self._refresh_browser_bridge_status)
+
     def _start_background_bridge(self) -> None:
         start_background_bridge()
 
@@ -594,7 +606,7 @@ class DownloadWindow(QMainWindow):
         """Build a floating, glassy top bar with labelled navigation controls."""
         self.sidebar_rail = QFrame()
         self.sidebar_rail.setObjectName("TopNavBar")
-        self.sidebar_rail.setFixedHeight(scale(116))
+        self.sidebar_rail.setFixedHeight(scale(56))
         self.sidebar_rail.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         sidebar_layout = QHBoxLayout(self.sidebar_rail)
@@ -905,9 +917,25 @@ class DownloadWindow(QMainWindow):
 
         self.browser_page: QWidget | None = None
         self.workspace_stack.addWidget(self.converter_widget)
-        self.browser_page = QLabel(tr("navigation.browser_bridge"))
-        self.browser_page.setObjectName("browserPage")
-        self.browser_page.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        from download_manager.ui.browser_widget import BrowserWidget
+
+        self.browser_widget = BrowserWidget(self)
+        self.browser_widget.auto_capture_toggled.connect(self._set_auto_capture_enabled)
+        self.browser_widget.clipboard_monitor_checkbox.toggled.connect(self._set_clipboard_monitor)
+        self.browser_widget.guide_requested.connect(self.open_browser_guide)
+        self.browser_widget.open_setup_requested.connect(self.open_browser_setup)
+        self.browser_widget.open_settings_requested.connect(self._open_browser_capture_settings)
+        self.browser_widget.bridge_start_requested.connect(self._start_browser_bridge_from_page)
+        self.browser_widget.bridge_refresh_requested.connect(self._refresh_browser_bridge_status)
+        capture_enabled, _ = self._capture_registry.get_capture_state()
+        self.browser_widget.set_auto_capture_checked(capture_enabled)
+        self.browser_widget.set_clipboard_monitor_checked(self._clipboard_monitor_enabled)
+        self.browser_widget.set_capture_status(
+            tr("browser.capture_enabled") if capture_enabled else tr("browser.capture_disabled"),
+            capture_enabled,
+        )
+        self.browser_page = self.browser_widget
+        self._refresh_browser_bridge_status()
         self.workspace_stack.addWidget(self.browser_page)
         if self.settings_widget is not None:
             self.workspace_stack.addWidget(self.settings_widget)
@@ -1651,15 +1679,16 @@ class DownloadWindow(QMainWindow):
         else:
             self._root_layout.setContentsMargins(0, 0, 0, 0)
 
-        if hasattr(self, "_content_column"):
+        content_column = getattr(self, "_content_column", None)
+        if content_column is not None:
             if is_big_screen:
-                self._content_column.setMaximumWidth(scale(2400))
+                content_column.setMaximumWidth(scale(2400))
                 self._workspace_layout.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             elif width >= 1680:
-                self._content_column.setMaximumWidth(scale(1680))
+                content_column.setMaximumWidth(scale(1680))
                 self._workspace_layout.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             else:
-                self._content_column.setMaximumWidth(16777215)
+                content_column.setMaximumWidth(16777215)
                 self._workspace_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self._root_layout.setSpacing(root_spacing)
 
@@ -1893,10 +1922,6 @@ class DownloadWindow(QMainWindow):
 
     def _update_metrics(self) -> None:
         active = sum(item.is_running for item in self.queue.items)
-        queued = sum(
-            not item.is_running and not item.is_complete and not item.is_paused
-            for item in self.queue.items
-        )
         complete = sum(item.is_complete for item in self.queue.items)
         failed = sum(bool(item.error) for item in self.queue.items)
         throughput = sum(max(0.0, item.speed) for item in self.queue.items if item.is_running)
@@ -1941,30 +1966,10 @@ class DownloadWindow(QMainWindow):
             f"Today {format_bytes(today_bytes)} · Total {format_bytes(_all_time_bytes)}"
         )
 
-        # Legacy compatibility: update metrics labels if they exist
-        if hasattr(self, "metric_labels"):
-            values = {
-                "active": str(active),
-                "queued": str(queued),
-                "complete": str(complete),
-                "failed": str(failed),
-                "throughput": f"{throughput / 1_000_000:.1f} MB/s",
-                "today": format_bytes(today_bytes),
-            }
-            for key, value in values.items():
-                label = self.metric_labels.get(key)
-                if label is not None:
-                    label.setText(value)
-
         telemetry_labels = getattr(self, "telemetry_labels", None)
         if telemetry_labels is not None:
             telemetry_labels["speed"].setText(format_speed_full(throughput))
             telemetry_labels["active"].setText(str(active))
-
-        if hasattr(self, "_update_category_navigation"):
-            self._update_category_navigation()
-        if hasattr(self, "_update_status_navigation"):
-            self._update_status_navigation()
 
     def _show_toast(self, message: str, duration_ms: int = 3200) -> None:
         """Show transient status feedback without the metrics timer replacing it."""
@@ -3410,8 +3415,7 @@ class DownloadWindow(QMainWindow):
             return
         if self._runner_thread is not None and self._runner_thread.is_alive():
             self._forced_ready_status_ids.update(
-                id(item)
-                for item in self.queue.ready_items(include_scheduled=include_scheduled)
+                id(item) for item in self.queue.ready_items(include_scheduled=include_scheduled)
             )
             self.status_label.setText(tr("status.engine_active"))
             self.status_label.setProperty("state", "processing")
@@ -3457,9 +3461,7 @@ class DownloadWindow(QMainWindow):
                 if forced_status_id is not None:
                     forced_status_ids.add(forced_status_id)
                 forced_ready = [item for item in all_ready if id(item) in forced_status_ids]
-                ready = (
-                    forced_ready if forced_status_id is not None or forced_ready else all_ready
-                )
+                ready = forced_ready if forced_status_id is not None or forced_ready else all_ready
                 for item in ready:
                     if len(running_futures) >= concurrent_limit:
                         break
@@ -3636,42 +3638,26 @@ class DownloadWindow(QMainWindow):
         self.header_title.setText(tr("app.name"))
         self.header_version.setText(f"v{__version__}")
 
-        if hasattr(self, "module_tabs"):
-            for i in range(self.module_tabs.count()):
-                tab_widget = self.module_tabs.tabButton(i, QTabBar.ButtonPosition.LeftSide)
-                if tab_widget:
-                    text_label = tab_widget.findChild(QLabel)
-                    if text_label:
-                        keys = [
-                            "navigation.downloads",
-                            "navigation.converter",
-                            "browser.module",
-                            "settings.title",
-                        ]
-                        if i < len(keys):
-                            text_label.setText(tr(keys[i]))
-        else:
-            navigation_keys = {
-                "dashboard": "navigation.dashboard",
-                "mediastudio": "navigation.media_studio",
-                "browserbridge": "navigation.browser_bridge",
-                "settings": "settings.title",
-            }
-            active_page = "dashboard"
-            for nav_id, button in self.nav_buttons.items():
-                key = navigation_keys[nav_id]
-                text = button.findChild(QLabel, "sidebarNavText")
-                if text is not None:
-                    text.setText(tr(key))
-                button.setAccessibleName(tr(key))
-                if button.isChecked():
-                    active_page = nav_id
-            self.page_title.setText(tr(navigation_keys[active_page]))
-            self.sidebar_dropzone_label.setText(tr("sidebar.drop_zone"))
-            self.sidebar_dropzone_label.setToolTip(tr("sidebar.floating_drop_zone"))
-            self.sidebar_dropzone_toggle.setAccessibleName(tr("sidebar.floating_drop_zone"))
-            if self.browser_page is not None:
-                cast(QLabel, self.browser_page).setText(tr("navigation.browser_bridge"))
+        navigation_keys = {
+            "dashboard": "navigation.dashboard",
+            "mediastudio": "navigation.media_studio",
+            "browserbridge": "navigation.browser_bridge",
+            "settings": "settings.title",
+        }
+        active_page = "dashboard"
+        for nav_id, button in self.nav_buttons.items():
+            key = navigation_keys[nav_id]
+            text = button.findChild(QLabel, "sidebarNavText")
+            if text is not None:
+                text.setText(tr(key))
+            button.setAccessibleName(tr(key))
+            if button.isChecked():
+                active_page = nav_id
+        self.page_title.setText(tr(navigation_keys[active_page]))
+        self.sidebar_dropzone_label.setText(tr("sidebar.drop_zone"))
+        self.sidebar_dropzone_label.setToolTip(tr("sidebar.floating_drop_zone"))
+        self.sidebar_dropzone_toggle.setAccessibleName(tr("sidebar.floating_drop_zone"))
+        self.browser_widget.retranslate()
 
         self.converter_widget.retranslate()
 

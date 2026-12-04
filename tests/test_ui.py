@@ -66,7 +66,6 @@ from download_manager.ui.format_dialog import FormatPickerDialog
 from download_manager.ui.settings_dialog import SettingsDialog
 from download_manager.ui.setup_dialog import SetupDialog
 from download_manager.ui.theme import (
-    ACCENT,
     CARD_BG,
     build_stylesheet,
     current_theme,
@@ -780,6 +779,91 @@ class SettingsDialogTests(unittest.TestCase):
         # The folder path is what the user must select, so it has to be visible.
         self.assertTrue(self.dialog.extension_path_edit.isReadOnly())
         self.assertTrue(self.dialog.extension_path_edit.text())
+
+    def test_sidebar_browser_page_uses_the_browser_widget(self):
+        from download_manager.ui.browser_widget import BrowserWidget
+
+        self.assertIsInstance(self.window.browser_page, BrowserWidget)
+        self.assertIs(self.window.workspace_stack.widget(2), self.window.browser_page)
+        capture_enabled, _ = self.window._capture_registry.get_capture_state()
+        self.assertEqual(
+            self.window.browser_widget.auto_capture_checkbox.isChecked(), capture_enabled
+        )
+        self.assertEqual(
+            self.window.browser_widget.capture_status_label.text(),
+            tr("browser.capture_enabled" if capture_enabled else "browser.capture_disabled"),
+        )
+        self.assertEqual(
+            self.window.browser_widget.bridge_start_button.property("class"),
+            "proButtonSecondary",
+        )
+
+    def test_sidebar_settings_uses_shared_button_styles(self):
+        from PySide6.QtWidgets import QScrollArea
+
+        widget = self.window.settings_widget
+        self.assertIsNotNone(widget)
+        assert widget is not None
+        scroll = widget.findChild(QScrollArea, "settingsScroll")
+        self.assertIsNotNone(scroll)
+        assert scroll is not None
+        self.assertTrue(scroll.widgetResizable())
+        self.assertEqual(scroll.horizontalScrollBarPolicy(), Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.assertEqual(
+            widget.findChild(QPushButton, "settingsBrowseButton").property("class"),
+            "proButtonSecondary",
+        )
+        self.assertEqual(
+            widget.findChild(QPushButton, "openFullSettingsButton").property("class"),
+            "proButtonSecondary",
+        )
+        self.assertEqual(
+            widget.findChild(QPushButton, "saveSettingsButton").property("class"),
+            "proButtonPrimary",
+        )
+
+    def test_browser_tab_uses_the_shared_settings_control_style(self):
+        from PySide6.QtWidgets import QGroupBox, QWidget
+
+        for button in (
+            self.dialog.bridge_start_button,
+            self.dialog.bridge_refresh_button,
+            self.dialog.browser_guide_button,
+            self.dialog.telegram_connect_button,
+        ):
+            self.assertEqual(button.property("class"), "proButtonSecondary")
+
+        browser_tab = self.dialog.tabs.widget(4)
+        self.assertIsNotNone(browser_tab)
+        self.assertEqual(cast(QWidget, browser_tab).findChildren(QGroupBox), [])
+
+    def test_bridge_status_refresh_and_start_controls(self):
+        from download_manager.i18n import tr
+
+        with patch("download_manager.ui.settings_dialog.bridge_is_running", return_value=True):
+            self.dialog.bridge_refresh_button.click()
+        self.assertEqual(self.dialog.bridge_status_label.text(), tr("browser.guide.bridge_running"))
+        self.assertFalse(self.dialog.bridge_start_button.isEnabled())
+
+        with (
+            patch("download_manager.ui.settings_dialog.start_background_bridge") as start_bridge,
+            patch("download_manager.ui.settings_dialog.QTimer.singleShot") as schedule_refresh,
+        ):
+            self.dialog.bridge_start_button.setEnabled(True)
+            self.dialog.bridge_start_button.click()
+        start_bridge.assert_called_once_with()
+        schedule_refresh.assert_called_once()
+
+    def test_settings_controls_are_single_and_timeout_uses_schema_range(self):
+        from PySide6.QtWidgets import QSpinBox
+
+        worker_controls = [
+            spin
+            for spin in self.dialog.findChildren(QSpinBox)
+            if spin.toolTip() == tr("settings.workers_tooltip")
+        ]
+        self.assertEqual(len(worker_controls), 1)
+        self.assertEqual(self.dialog.timeout_spin.maximum(), 600)
 
     def test_dialog_builds_at_several_sizes(self):
         for width, height in ((560, 480), (900, 700)):
@@ -2516,10 +2600,10 @@ class WindowSizeMatrixTests(unittest.TestCase):
         self._at(1280, 720)
         self.window.details_panel.menu_button.setFocus()
         _app.processEvents()
-        self.assertIs(_app.focusWidget(), self.window.details_panel.menu_button)
+        self.assertIs(self.window.focusWidget(), self.window.details_panel.menu_button)
 
         self._at(700, 720)
-        self.assertIs(_app.focusWidget(), self.window.details_toggle_button)
+        self.assertIs(self.window.focusWidget(), self.window.details_toggle_button)
 
     def test_ctrl_b_is_registered_for_the_panel_toggle(self):
         from PySide6.QtGui import QKeySequence
